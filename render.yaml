@@ -2,6 +2,7 @@ services:
   - type: web
     name: machine-vaidya
     runtime: docker
+    branch: deployment/machine-vaidya
     plan: standard
     numInstances: 1
     healthCheckPath: /api/health

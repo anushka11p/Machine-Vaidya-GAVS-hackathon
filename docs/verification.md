@@ -13,10 +13,14 @@ The approved interface uses Cherry #670626 and Warm Ivory #F7F1EA, with Overview
 | Production HTTPS, secure owner cookie, canonical inference, language speech, pairing/revocation and restart persistence | test-results/production-1796615092/report.json | Passed; real Docker app and Caddy, loopback-only port 5445, strict CA verification |
 | Actual Lyzr Agent Studio inference | Same production run | Hindi proposal generated from synthetic evidence; evidence unchanged; repeated proposal cached; no owner approval or external booking |
 | CPU offline speech recognition with production assets | Docker network disabled, one CPU, 2 GB memory limit | Completed; peak 1298 MB; transcript requires review and is not an accuracy benchmark |
-| Existing workshop data | Native preview | Fan1, one real normal recording and paired Test1 preserved |
+| Existing workshop data | Native preview | Fan1’s real normal recording, paired Test1, and the user’s newly added machine preserved |
 
 ## Remaining external checks
 
 Render has not been deployed. Its account is at the sign-in page; source repository selection and paid hosting confirmation are still required. The local release archive contains source and deployment definitions, not runtime secrets or workshop records.
 
 Physical Android guided setup/continuous listening still requires the user's phone test. A saved real baseline and pairing record prove prior phone ingestion, not completion of the remaining two normal rounds or continuous capture. Native-speaker validation and industrial accuracy are not established by the controlled software tests. Whisper transcripts and AI proposals remain reviewable suggestions.
+
+## Repository handoff
+
+The original repository had only the idea README. The complete app is prepared locally on branch deployment/machine-vaidya under release/render-repository, with the original README preserved as docs/submission-context.md. A push was rejected with GitHub 403 because the authenticated chandrakiran-05 account lacks write access to anushka11p/Machine-Vaidya-GAVS-hackathon. No remote main branch or public Render service was changed. The user has been asked whether to grant original-repository access or use their own fork.

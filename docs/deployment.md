@@ -34,4 +34,4 @@ Use a Git repository containing the current source, Dockerfile and render.yaml. 
 
 The configured plan is Standard (1 CPU, 2 GB RAM), one instance, plus a 10 GB persistent disk. Hosting is billed separately from Lyzr credits. Confirm the exact current amount in Render before creating the paid service. Persistent disks require a paid service: https://render.com/docs/disks. Compute plan details: https://render.com/docs/compute-plans.
 
-Sign in at https://dashboard.render.com, create a Blueprint from the current source repository, review its service/disk and secret fields, then approve the deployment. No public Render service has been created by merely preparing these files.
+Sign in at https://dashboard.render.com, create a Blueprint from the current source repository on branch `deployment/machine-vaidya`, review its service/disk and secret fields, then approve the deployment. No public Render service has been created by merely preparing these files.
