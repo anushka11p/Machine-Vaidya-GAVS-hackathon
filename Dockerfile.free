@@ -1,0 +1,27 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    MV_ENV=production MV_DISABLE_MOBILE=1 MV_DATABASE=/data/workshop.sqlite3 \
+    AI_PROVIDER=lyzr LOCAL_ASR_ENGINE=faster_whisper \
+    LOCAL_ASR_PATH=/models/whisper-base-ct2 LOCAL_TTS_PATH=/usr/bin/espeak-ng \
+    HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_XET=1 \
+    OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PORT=8000
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends espeak-ng libgomp1 ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY requirements-free.txt ./
+RUN pip install --no-cache-dir -r requirements-free.txt
+COPY scripts/setup_free_speech.py scripts/setup_free_speech.py
+RUN python scripts/setup_free_speech.py
+ENV HF_HUB_OFFLINE=1
+COPY backend backend
+COPY public public
+COPY server.py ./
+RUN useradd --create-home --uid 10001 machinevaidya && mkdir -p /data /app/data \
+    && chown -R machinevaidya:machinevaidya /data /app/data
+ENV MV_STORAGE=libsql
+USER machinevaidya
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:'+__import__('os').environ.get('PORT','8000')+'/api/health',timeout=4)"
+CMD ["python", "server.py"]

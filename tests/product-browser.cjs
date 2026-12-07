@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const {spawn,spawnSync}=require('node:child_process');
+const {createHash}=require('node:crypto');
 const root=path.resolve(__dirname,'..'),folder=path.join(root,'test-results','product-'+Date.now());fs.mkdirSync(folder,{recursive:true});
 const base='http://localhost:8771';
 function wav(seconds,frequency){
@@ -14,7 +15,7 @@ function wav(seconds,frequency){
 }
 const normal=path.join(folder,'normal.wav'),changed=path.join(folder,'changed.wav'),microphone=path.join(folder,'microphone.wav');
 fs.writeFileSync(normal,wav(4,220));fs.writeFileSync(changed,wav(4,1800));fs.writeFileSync(microphone,wav(45,t=>t<8?220:1800));
-const server=spawn('C:/Python313/python.exe',['server.py','--port','8771'],{cwd:root,env:{...process.env,MV_DATABASE:path.join(folder,'workshop.sqlite3'),MV_DISABLE_MOBILE:'1'},stdio:['ignore','pipe','pipe']});
+const server=spawn('C:/Python313/python.exe',['server.py','--port','8771'],{cwd:root,env:{...process.env,MV_DATABASE:path.join(folder,'workshop.sqlite3'),MV_CONFIG_FILE:path.join(folder,'.env'),MV_ENV:'development',MV_STORAGE:'sqlite',AI_PROVIDER:'local',MV_DISABLE_MOBILE:'1'},stdio:['ignore','pipe','pipe']});
 let serverLog='';server.stdout.on('data',b=>serverLog+=b);server.stderr.on('data',b=>serverLog+=b);
 let browser,guidedBrowser;
 (async()=>{
@@ -91,6 +92,34 @@ let browser,guidedBrowser;
   // Worker voice is stored as original audio, separate from machine-scoring sessions.
   await page.goto(base+'/#machine/'+machine.id);await page.getByRole('button',{name:'Record worker report',exact:true}).click();await page.getByLabel('Upload audio recording',{exact:true}).setInputFiles(normal);await page.waitForFunction(()=>!document.querySelector('#save-pulse').disabled);await page.getByRole('button',{name:'Save voice report',exact:true}).click();await page.locator('#dialog').waitFor({state:'hidden'});
   const voice=(await state()).events.find(e=>e.title==='Worker voice report');assert(voice.audioId);assert((await context.request.get(base+'/api/audio/'+voice.audioId)).ok());
+  // Voice survives storage outages and offline reloads as the same original Blob and command.
+  for(const failure of ['503','offline']) {
+    await page.goto(base+'/#machine/'+machine.id);
+    const beforeVoice=await state(),recordingIds=beforeVoice.recordings.map(row=>row.id).sort(),voiceIds=beforeVoice.events.filter(row=>row.title==='Worker voice report').map(row=>row.id);
+    if(failure==='503')await page.route('**/api/machines/*/voice-notes',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Workshop storage is temporarily unavailable.'})}));
+    else await context.setOffline(true);
+    await page.getByRole('button',{name:'Record worker report',exact:true}).click();await page.getByLabel('Upload audio recording',{exact:true}).setInputFiles(normal);await page.waitForFunction(()=>!document.querySelector('#save-pulse').disabled);await page.getByRole('button',{name:'Save voice report',exact:true}).click();await page.locator('#dialog').waitFor({state:'hidden'});
+    await page.getByText('Voice report saved offline. Use Send again in Pending audio when the server returns.',{exact:true}).waitFor();
+    const snapshot=()=>page.evaluate(async()=>{
+      const api=await import('/client.js'),rows=await api.pendingPulses();
+      return Promise.all(rows.map(async pulse=>({id:pulse.id,machineId:pulse.machineId,kind:pulse.kind,capturedAt:pulse.capturedAt,size:pulse.blob.size,type:pulse.blob.type,digest:[...new Uint8Array(await crypto.subtle.digest('SHA-256',await pulse.blob.arrayBuffer()))].map(byte=>byte.toString(16).padStart(2,'0')).join('')})));
+    });
+    const queued=await snapshot();assert.equal(queued.length,1);assert.equal(queued[0].kind,'voice');assert.equal(queued[0].machineId,machine.id);assert(queued[0].size>44);assert.equal(queued[0].type,'audio/wav');assert(Number.isFinite(Date.parse(queued[0].capturedAt)));
+    await page.reload();await page.getByRole('heading',{name:'Workshop test motor',exact:true}).waitFor();assert.deepEqual(await snapshot(),queued,'reload must preserve the command, original WAV and original capture time');
+    await page.evaluate(()=>{location.hash='#outbox';});await page.locator('.outbox-entry').getByText('Worker voice report',{exact:false}).waitFor();
+    await page.evaluate(async()=>{window.voiceQueuedForReplay=(await(await import('/client.js')).pendingPulses())[0];});
+    const replaySaved=page.waitForResponse(response=>response.url().endsWith(`/api/machines/${machine.id}/voice-notes`)&&response.status()===200);
+    if(failure==='503')await page.unroute('**/api/machines/*/voice-notes');
+    else await context.setOffline(false);
+    await page.getByRole('button',{name:'Send again',exact:true}).click();
+    await replaySaved;
+    await page.waitForFunction(async()=>(await(await import('/client.js')).pendingPulses()).length===0);
+    const afterVoice=await state(),addedVoice=afterVoice.events.filter(row=>row.title==='Worker voice report'&&!voiceIds.includes(row.id));
+    assert.equal(addedVoice.length,1,JSON.stringify({failure,queued,voiceIds,events:afterVoice.events.filter(row=>row.title==='Worker voice report'),recordings:afterVoice.recordings.length}));assert.equal(addedVoice[0].capturedAt,queued[0].capturedAt);assert.deepEqual(afterVoice.recordings.map(row=>row.id).sort(),recordingIds,'worker voice must not create acoustic measurements');
+    const savedVoice=await context.request.get(base+'/api/audio/'+addedVoice[0].audioId);assert(savedVoice.ok());assert.equal(createHash('sha256').update(await savedVoice.body()).digest('hex'),queued[0].digest);
+    await page.evaluate(async()=>{await(await import('/client.js')).sendPulse(window.voiceQueuedForReplay);delete window.voiceQueuedForReplay;});
+    assert.equal((await state()).events.filter(row=>row.title==='Worker voice report'&&!voiceIds.includes(row.id)).length,1,'replaying the same voice command must not duplicate its timeline event');
+  }
   // One permanently rejected outbox entry cannot prevent a later valid entry from syncing.
   const savedCount=(await state()).totals.recordings;
   await page.evaluate(async({machineId,bytes})=>{const api=await import('/client.js'),capturedAt=new Date().toISOString(),blob=new Blob([new Uint8Array(bytes)],{type:'audio/wav'});await api.queuePulse({id:'outbox-bad',machineId,kind:'monitor',mode:'high',source:'upload',blob,capturedAt});await api.queuePulse({id:'outbox-valid',machineId,kind:'monitor',mode:'standard',source:'upload',blob,capturedAt});},{machineId:machine.id,bytes:[...fs.readFileSync(normal)]});
@@ -145,6 +174,6 @@ let browser,guidedBrowser;
   await guidedPage.getByRole('button',{name:'Stop listening',exact:true}).click();
   const guidedState=(await (await context.request.get(base+'/api/workshop')).json());assert.equal(guidedState.recordings.filter(r=>r.machineId===guidedMachine.id&&r.kind==='baseline').length,3);assert(guidedState.recordings.some(r=>r.machineId===guidedMachine.id&&r.kind==='monitor'));
   assert.deepEqual(errors,[]);
-  console.log('PASS: real backend journey and AudioWorklet normal/change detection; repair lifecycle; voice reports; offline live scoring/replay and expired-session recovery; delayed permission cancellation; rejected outbox recovery; cross-screen updates; pairing UI; 24 responsive layouts; zero browser errors.');
+  console.log('PASS: real backend journey and AudioWorklet normal/change detection; repair lifecycle; voice reports retained through 503/offline reload and idempotent replay; offline live scoring/replay and expired-session recovery; delayed permission cancellation; rejected outbox recovery; cross-screen updates; pairing UI; 24 responsive layouts; zero browser errors.');
   console.log('Evidence: '+folder);
 })().catch(error=>{console.error(error);console.error(serverLog);process.exitCode=1;}).finally(async()=>{await guidedBrowser?.close();await browser?.close();server.kill();});

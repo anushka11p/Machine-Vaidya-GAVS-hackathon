@@ -49,7 +49,7 @@ The active maintenance adviser is the configured **Lyzr Agent Studio** agent. Th
 
 Whisper base transcribes worker voice reports on CPU; eSpeak NG speaks English, Hindi and Kannada. The production image includes their runtime assets. Ollama/Qwen is an optional workstation fallback only when AI_PROVIDER=local is selected explicitly.
 
-[Render and Docker deployment](docs/deployment.md) covers persistent storage, HTTPS and owner sign-in. `render.yaml` creates a paid Docker web service and persistent disk; it does not itself publish the app. The simplified UI contains **Overview, Machines, Listen, Repairs and Phones**, with English/Hindi/Kannada language selection.
+[Render and Docker deployment](docs/deployment.md) covers persistent storage, HTTPS and owner sign-in. `render.yaml` selects a Free Docker web service with durable Turso libSQL storage; it does not itself publish the app. The free image uses CTranslate2 Whisper base CPU int8 and needs no GPU. The simplified UI contains **Overview, Machines, Listen, Repairs and Phones**, with English/Hindi/Kannada language selection.
 
 Owner-reviewed noise/load alerts can be closed without claiming a repair; repeated alerts pause for five minutes while measurements continue. Mechanic-confirmed causes become searchable history only after a fresh normal verification pulse. Similar past signatures are historical references, not a current fault classification.
 

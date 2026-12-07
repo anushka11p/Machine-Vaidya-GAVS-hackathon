@@ -98,10 +98,33 @@ export function completeRepair(state,incidentId,notes) {
 }
 
 export function explanation(machine,incident,language='en') {
-  if(incident.resolution==='owner_review')return language==='hi'?`${machine.name}: मालिक की समीक्षा के बाद चेतावनी बंद की गई। मरम्मत की पुष्टि नहीं हुई है।`:language==='kn'?`${machine.name}: ಮಾಲೀಕರ ಪರಿಶೀಲನೆಯ ನಂತರ ಎಚ್ಚರಿಕೆಯನ್ನು ಮುಚ್ಚಲಾಗಿದೆ. ದುರಸ್ತಿಯ ದೃಢೀಕರಣವಾಗಿಲ್ಲ.`:`${machine.name}: this alert was closed after owner review. A repair has not been verified. ${incident.review?.notes||''}`;
-  if(incident.status==='resolved'&&incident.verificationId)return language==='hi'?`${machine.name}: मरम्मत की जानकारी सेव है और मरम्मत के बाद की जाँच में आवाज़ सीखी हुई सामान्य सीमा में थी। आगे भी नियमित जाँच करते रहें।`:language==='kn'?`${machine.name}: ದುರಸ್ತಿ ಮಾಹಿತಿ ಉಳಿದಿದೆ ಮತ್ತು ದುರಸ್ತಿ ನಂತರದ ಪರೀಕ್ಷೆಯಲ್ಲಿ ಶಬ್ದ ಕಲಿತ ಸಾಮಾನ್ಯ ಮಿತಿಯಲ್ಲಿತ್ತು. ನಿಯಮಿತ ಪರೀಕ್ಷೆ ಮುಂದುವರಿಸಿ.`:`${machine.name}: repair notes are saved, and a fresh check after the repair was within its learned sound range. Continue regular checks.`;
-  const score=incident.evidence.score.toFixed(2);
-  if(language==='hi') return `${machine.name}: लगातार तीन जाँचों में आवाज़ सामान्य से अलग मिली है। बदलाव का स्कोर ${score} है। यह किसी खास खराबी की पुष्टि नहीं है। मैकेनिक से जाँच करवाएँ और मरम्मत की योजना को मंज़ूरी दें। मशीन रोकने का निर्णय मालिक का है।`;
-  if(language==='kn') return `${machine.name}: ಸತತ ಮೂರು ತಪಾಸಣೆಗಳಲ್ಲಿ ಶಬ್ದವು ಸಾಮಾನ್ಯಕ್ಕಿಂತ ಬದಲಾಗಿದೆ. ಬದಲಾವಣೆಯ ಅಂಕ ${score}. ಇದು ನಿರ್ದಿಷ್ಟ ದೋಷದ ದೃಢೀಕರಣವಲ್ಲ. ಮೆಕ್ಯಾನಿಕ್ ಮೂಲಕ ತಪಾಸಣೆ ಮಾಡಿಸಿ, ದುರಸ್ತಿ ಯೋಜನೆಯನ್ನು ಅನುಮೋದಿಸಿ. ಯಂತ್ರ ನಿಲ್ಲಿಸುವ ನಿರ್ಧಾರ ಮಾಲೀಕರದ್ದು.`;
-  return `${machine.name} sounded different in three consecutive checks at ${MODES[incident.evidence.mode].toLowerCase()}. The latest deviation score is ${score}; the strongest change is in ${incident.evidence.band}. Arrange an inspection. The signal does not identify a specific fault or predict a failure date. Only you decide whether to stop the machine.`;
+  const messages={
+  "changed": {
+    "en": "Its sound changed in three checks at the same load. Ask a mechanic to inspect it. This does not confirm a specific fault. You decide whether to stop the machine.",
+    "hi": "एक ही लोड पर लगातार तीन जाँचों में आवाज़ बदली है। मैकेनिक से जाँच करवाएँ। इससे किसी खास खराबी की पुष्टि नहीं होती। मशीन रोकने का निर्णय आपका है।",
+    "kn": "ಅದೇ ಲೋಡ್‌ನಲ್ಲಿ ಸತತ ಮೂರು ಪರೀಕ್ಷೆಗಳಲ್ಲಿ ಶಬ್ದ ಬದಲಾಗಿದೆ. ಮೆಕ್ಯಾನಿಕ್ ಮೂಲಕ ಪರಿಶೀಲಿಸಿ. ಇದು ನಿರ್ದಿಷ್ಟ ದೋಷವನ್ನು ದೃಢಪಡಿಸುವುದಿಲ್ಲ. ಯಂತ್ರ ನಿಲ್ಲಿಸುವ ನಿರ್ಧಾರ ನಿಮ್ಮದು."
+  },
+  "approved": {
+    "en": "The inspection plan is approved. Confirm the visit with your mechanic. After the repair, save what was found and fixed.",
+    "hi": "जाँच की योजना मंज़ूर है। मैकेनिक से आने का समय तय करें। मरम्मत के बाद क्या पाया और ठीक किया, वह सेव करें।",
+    "kn": "ಪರಿಶೀಲನೆ ಯೋಜನೆ ಅನುಮೋದಿಸಲಾಗಿದೆ. ಮೆಕ್ಯಾನಿಕ್ ಭೇಟಿ ಸಮಯ ದೃಢಪಡಿಸಿ. ದುರಸ್ತಿ ನಂತರ ಕಂಡುಬಂದ ಸಮಸ್ಯೆ ಮತ್ತು ಮಾಡಿದ ಕೆಲಸ ದಾಖಲಿಸಿ."
+  },
+  "verification": {
+    "en": "Repair notes are saved. Record a fresh sound check at the same load to verify recovery. The repair is not verified yet.",
+    "hi": "मरम्मत की जानकारी सेव है। पुष्टि के लिए उसी लोड पर नई आवाज़ रिकॉर्ड करें। मरम्मत की पुष्टि अभी बाकी है।",
+    "kn": "ದುರಸ್ತಿ ಮಾಹಿತಿ ಉಳಿದಿದೆ. ದೃಢಪಡಿಸಲು ಅದೇ ಲೋಡ್‌ನಲ್ಲಿ ಹೊಸ ಶಬ್ದ ರೆಕಾರ್ಡ್ ಮಾಡಿ. ದುರಸ್ತಿ ಇನ್ನೂ ದೃಢಪಟ್ಟಿಲ್ಲ."
+  },
+  "verified": {
+    "en": "The check after the repair was within the learned normal range. Continue regular sound checks.",
+    "hi": "मरम्मत के बाद की जाँच में आवाज़ सीखी हुई सामान्य सीमा में थी। आगे भी नियमित जाँच करें।",
+    "kn": "ದುರಸ್ತಿ ನಂತರದ ಪರೀಕ್ಷೆಯಲ್ಲಿ ಶಬ್ದ ಕಲಿತ ಸಾಮಾನ್ಯ ಮಿತಿಯಲ್ಲಿತ್ತು. ನಿಯಮಿತ ಶಬ್ದ ಪರೀಕ್ಷೆ ಮುಂದುವರಿಸಿ."
+  },
+  "reviewed": {
+    "en": "This alert was closed after owner review. A repair has not been verified.",
+    "hi": "मालिक की जाँच के बाद चेतावनी बंद हुई। मरम्मत की पुष्टि नहीं हुई है।",
+    "kn": "ಮಾಲೀಕರ ಪರಿಶೀಲನೆ ನಂತರ ಎಚ್ಚರಿಕೆ ಮುಚ್ಚಲಾಗಿದೆ. ದುರಸ್ತಿ ದೃಢಪಟ್ಟಿಲ್ಲ."
+  }
+};
+  const phase=incident.resolution==='owner_review'?'reviewed':incident.status==='resolved'&&incident.verificationId?'verified':incident.status==='awaiting_verification'?'verification':incident.status==='approved'?'approved':'changed';
+  return `${machine.name}: ${messages[phase][language]||messages[phase].en}`;
 }

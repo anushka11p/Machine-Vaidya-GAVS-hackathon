@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const {pathToFileURL}=require('node:url');
 const root=path.resolve(__dirname,'..'),folder=path.join(root,'test-results','language-'+Date.now());fs.mkdirSync(folder,{recursive:true});
 const base='http://localhost:8775';
-const server=spawn('C:/Python313/python.exe',['server.py','--port','8775'],{cwd:root,env:{...process.env,MV_DATABASE:path.join(folder,'workshop.sqlite3'),MV_DISABLE_MOBILE:'1'},stdio:'ignore'});
+const server=spawn('C:/Python313/python.exe',['server.py','--port','8775'],{cwd:root,env:{...process.env,MV_ENV:'development',MV_STORAGE:'sqlite',AI_PROVIDER:'local',MV_CONFIG_FILE:path.join(folder,'missing-test.env'),MV_DATABASE:path.join(folder,'workshop.sqlite3'),MV_DISABLE_MOBILE:'1'},stdio:'ignore'});
 function wav(frequency){const rate=16000,count=rate*4,b=Buffer.alloc(44+count*2);b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(rate,24);b.writeUInt32LE(rate*2,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(count*2,40);for(let n=0;n<count;n++)b.writeInt16LE(Math.round(Math.sin(2*Math.PI*frequency*n/rate)*4000),44+n*2);return b;}
 let browser;
 (async()=>{

@@ -2,19 +2,22 @@ services:
   - type: web
     name: machine-vaidya
     runtime: docker
+    dockerfilePath: ./Dockerfile.free
     branch: deployment/machine-vaidya
-    plan: standard
+    plan: free
     numInstances: 1
     healthCheckPath: /api/health
-    disk:
-      name: workshop
-      mountPath: /data
-      sizeGB: 10
     envVars:
       - key: MV_ENV
         value: production
       - key: MV_DATABASE
         value: /data/workshop.sqlite3
+      - key: MV_STORAGE
+        value: libsql
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
       - key: FORWARDED_ALLOW_IPS
         value: '*'
       - key: MV_OWNER_PASSWORD

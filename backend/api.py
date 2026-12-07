@@ -32,6 +32,19 @@ async def bounded_body(request,limit):
     return bytes(raw)
 
 
+def recording_time(value,required=False):
+    if not value:
+        if required:raise ValueError('Offline live windows must include their original capture time.')
+        return None,None
+    try:
+        parsed=datetime.fromisoformat(value.replace('Z','+00:00'))
+        if parsed.tzinfo is None:raise ValueError()
+        captured=parsed.timestamp()
+    except (ValueError,OverflowError,OSError):raise ValueError('Invalid recording capture time.')
+    if not time.time()-7*86400<=captured<=time.time()+60:raise ValueError('Offline recordings must have a capture time within the last seven days.')
+    return value,captured
+
+
 class Command(BaseModel):
     model_config=ConfigDict(extra='forbid')
     id:str=Field(min_length=1,max_length=100)
@@ -46,15 +59,19 @@ class Pair(BaseModel):
 
 def create_app(db_path=None,config_path=None):
     app=FastAPI(title='Machine Vaidya',version='0.2.0',docs_url='/api/docs',redoc_url=None,openapi_url='/api/openapi.json')
-    store=Store(db_path or os.environ.get('MV_DATABASE',str(ROOT/'data'/'workshop.sqlite3')))
-    app.state.store=store
     config_file=Path(config_path or os.environ.get('MV_CONFIG_FILE',str(ROOT/'.env')))
     def provider_config():return read_config(config_file)
     deployment=provider_config();production=deployment.get('MV_ENV')=='production'
+    storage=deployment.get('MV_STORAGE','sqlite')
+    if storage not in ['sqlite','libsql']:raise ValueError('Choose sqlite or libsql for MV_STORAGE.')
+    remote=storage=='libsql'
+    if remote and not deployment.get('TURSO_DATABASE_URL'):raise ValueError('Set TURSO_DATABASE_URL for durable free hosting.')
     public_url=deployment.get('MV_PUBLIC_URL') or deployment.get('RENDER_EXTERNAL_URL','')
     public=urlsplit(public_url)
     if production and (public.scheme!='https' or not public.hostname or public.username or public.password or public.path not in ['','/'] or public.query or public.fragment):raise ValueError('Production requires MV_PUBLIC_URL (or RENDER_EXTERNAL_URL) with the public HTTPS origin.')
     if production and len(deployment.get('MV_OWNER_PASSWORD',''))<16:raise ValueError('Production requires an owner password of at least 16 characters.')
+    store=Store(db_path or os.environ.get('MV_DATABASE',str(ROOT/'data'/'workshop.sqlite3')),remote_url=deployment.get('TURSO_DATABASE_URL') if remote else None,auth_token=deployment.get('TURSO_AUTH_TOKEN'))
+    app.state.store=store
     login_attempts={}
     provider_attempts={}
 
@@ -72,7 +89,7 @@ def create_app(db_path=None,config_path=None):
                 checked=json.loads(row['body'])
                 if row['fingerprint']!=config_fingerprint(row['provider'],config):checked={**checked,'status':'configuration_changed','message':'Local configuration changed. Verify this connection again.'}
                 checks[row['provider']]=checked
-        return {**public,'verification':checks,'storage':'sqlite','realtime':True,'model':'normal-audio-v2'}
+        return {**public,'verification':checks,'storage':storage,'realtime':True,'model':'normal-audio-v2'}
     local_token=secrets.token_urlsafe(32); pair_attempts={}
 
     @app.middleware('http')
@@ -97,6 +114,10 @@ def create_app(db_path=None,config_path=None):
         response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
         response.headers['Cache-Control']='no-store' if request.url.path.startswith('/api/') else 'no-cache'
         return response
+
+    from .remote_db import StorageUnavailable
+    @app.exception_handler(StorageUnavailable)
+    async def storage_failed(request,error):return JSONResponse({'error':str(error)},503)
 
     @app.exception_handler(ValueError)
     async def invalid(request,error): return JSONResponse({'error':str(error)},409 if isinstance(error,Conflict) else 422)
@@ -137,7 +158,7 @@ def create_app(db_path=None,config_path=None):
     @app.get('/api/health')
     def health():
         with store.connect() as db: db.execute('SELECT 1').fetchone()
-        return {'status':'ok','storage':'sqlite','version':'0.2.0','time':stamp()}
+        return {'status':'ok','storage':storage,'version':'0.2.0','time':stamp()}
 
     @app.get('/api/access')
     def access_info():return {'hosted':production,'publicUrl':public_url.rstrip('/') if production else None}
@@ -155,6 +176,9 @@ def create_app(db_path=None,config_path=None):
         payload=json.loads(await bounded_body(request,2048));password=payload.get('password') if isinstance(payload,dict) else None
         expected=provider_config().get('MV_OWNER_PASSWORD','')
         if not isinstance(password,str) or len(password)>256 or not expected or not secrets.compare_digest(password.encode(),expected.encode()):return JSONResponse({'error':'The owner password was not accepted.'},401)
+        return await asyncio.to_thread(create_owner_session,now)
+
+    def create_owner_session(now):
         token=secrets.token_urlsafe(32);device_id=uid()
         with store.transaction() as db:db.execute('INSERT INTO devices VALUES (?,?,?,?,?,?,?,?)',(device_id,'Workshop owner','owner',fingerprint(token.encode()),now,now+30*86400,0,now))
         response=JSONResponse({'device':{'id':device_id,'name':'Workshop owner','role':'owner'}})
@@ -163,18 +187,21 @@ def create_app(db_path=None,config_path=None):
 
     @app.post('/api/connections/{provider}/verify')
     async def verify(provider:str,request:Request):
-        who=require(request)
+        who=await asyncio.to_thread(require,request)
         if who['role']!='owner':raise PermissionError('Owner access is required to check local processing.')
         if provider not in ['local','speech','lyzr']:raise ValueError('Unknown provider.')
         provider_rate(who,'verify');config=provider_config()
         result=await asyncio.to_thread(verify_connection,provider,config)
         result['checkedAt']=stamp()
-        with store.transaction() as db:db.execute('INSERT INTO connections VALUES (?,?,?) ON CONFLICT(provider) DO UPDATE SET fingerprint=excluded.fingerprint,body=excluded.body',(provider,config_fingerprint(provider,config),json.dumps(result,ensure_ascii=False)))
+        await asyncio.to_thread(save_verification,provider,config,result)
         return result
+
+    def save_verification(provider,config,result):
+        with store.transaction() as db:db.execute('INSERT INTO connections VALUES (?,?,?) ON CONFLICT(provider) DO UPDATE SET fingerprint=excluded.fingerprint,body=excluded.body',(provider,config_fingerprint(provider,config),json.dumps(result,ensure_ascii=False)))
 
     @app.post('/api/incidents/{incident_id}/speech')
     async def speech(incident_id:str,request:Request):
-        who=require(request);provider_rate(who,'speech')
+        who=await asyncio.to_thread(require,request);provider_rate(who,'speech')
         payload=json.loads(await bounded_body(request,1000));language=payload.get('language','en')
         from .speech import incident_speech
         raw,cached=await asyncio.to_thread(incident_speech,store,incident_id,language,provider_config())
@@ -182,7 +209,7 @@ def create_app(db_path=None,config_path=None):
 
     @app.post('/api/voice-notes/{event_id}/transcription')
     async def transcription(event_id:str,request:Request):
-        who=require(request);provider_rate(who,'transcription')
+        who=await asyncio.to_thread(require,request);provider_rate(who,'transcription')
         payload=json.loads(await bounded_body(request,1000))
         from .speech import voice_transcription
         return await asyncio.to_thread(voice_transcription,store,event_id,payload.get('language','en'),provider_config(),who)
@@ -227,22 +254,18 @@ def create_app(db_path=None,config_path=None):
 
     @app.post('/api/machines/{machine_id}/pulses')
     async def pulse(machine_id:str,request:Request):
-        who=require(request); raw=bytearray()
+        who=await asyncio.to_thread(require,request); raw=bytearray()
         async for chunk in request.stream():
             raw.extend(chunk)
             if len(raw)>MAX_AUDIO: return JSONResponse({'error':'Recording exceeds 20 MB.'},413)
+        return await asyncio.to_thread(process_pulse,machine_id,request,who,bytes(raw))
+
+    def process_pulse(machine_id,request,who,raw):
         command_id=request.headers.get('x-command-id','')
         if not 1<=len(command_id)<=100: raise ValueError('A unique pulse request ID is required.')
         kind=request.headers.get('x-pulse-kind','monitor'); mode=request.headers.get('x-profile','standard'); session_id=request.headers.get('x-live-session')
         offline_session=request.headers.get('x-offline-session'); captured_at=request.headers.get('x-captured-at')
-        if captured_at:
-            try:
-                parsed=datetime.fromisoformat(captured_at.replace('Z','+00:00'))
-                if parsed.tzinfo is None: raise ValueError()
-                captured_time=parsed.timestamp()
-            except (ValueError,OverflowError): raise ValueError('Invalid recording capture time.')
-            if not time.time()-7*86400<=captured_time<=time.time()+60: raise ValueError('Offline recordings must have a capture time within the last seven days.')
-        elif offline_session: raise ValueError('Offline live windows must include their original capture time.')
+        captured_at,captured_time=recording_time(captured_at,required=bool(offline_session))
         try: quality_epoch=int(request.headers.get('x-quality-epoch','0'))
         except ValueError: raise ValueError('Invalid audio continuity marker.')
         if not 0<=quality_epoch<=100000: raise ValueError('Invalid audio continuity marker.')
@@ -251,7 +274,7 @@ def create_app(db_path=None,config_path=None):
         with store.connect() as db:
             cached=store.cached(db,command_id,digest)
             if cached: return cached
-        try: features=await asyncio.to_thread(analyze_wav,bytes(raw))
+        try: features=analyze_wav(bytes(raw))
         except ValueError:
             if session_id:
                 with store.transaction() as db: db.execute('UPDATE live_sessions SET quality_gap=?,last_seen=? WHERE id=? AND device_id=?',(stamp(),time.time(),session_id,who['id']))
@@ -294,19 +317,23 @@ def create_app(db_path=None,config_path=None):
 
     @app.post('/api/machines/{machine_id}/voice-notes')
     async def voice_note(machine_id:str,request:Request):
-        who=require(request); raw=await bounded_body(request,MAX_AUDIO)
+        who=await asyncio.to_thread(require,request); raw=await bounded_body(request,MAX_AUDIO)
+        return await asyncio.to_thread(process_voice_note,machine_id,request,who,raw)
+
+    def process_voice_note(machine_id,request,who,raw):
         if not 0<len(raw)<=MAX_AUDIO: raise ValueError('Choose a voice note smaller than 20 MB.')
         # Decode through the same bounded WAV validator; silence is rejected, speech is not diagnosed as machine audio.
-        await asyncio.to_thread(analyze_wav,raw)
+        analyze_wav(raw)
         command_id=request.headers.get('x-command-id',''); note=request.headers.get('x-note','Voice observation').strip()[:1000]
         if not command_id or len(command_id)>100: raise ValueError('A voice-note request ID is required.')
-        digest=fingerprint(raw+machine_id.encode()+who['id'].encode())
+        captured_at,captured_time=recording_time(request.headers.get('x-captured-at'))
+        digest=fingerprint({'audio':fingerprint(raw),'machine':machine_id,'actor':who['id'],'capturedAt':captured_at}) if captured_at else fingerprint(raw+machine_id.encode()+who['id'].encode())
         with store.transaction() as db:
             cached=store.cached(db,command_id,digest)
             if cached: return cached
             state=store.state(db); find(state,'machines',machine_id); audio_id=uid()
             store.put_audio(db,audio_id,raw)
-            event(state,machine_id,'Worker voice report',note,audioId=audio_id,deviceId=who['id'])
+            event(state,machine_id,'Worker voice report',note,audioId=audio_id,deviceId=who['id'],capturedAt=captured_at)
             store.save(db,state); result={'state':store.state(db),'audioId':audio_id}; store.remember(db,command_id,digest,result); return result
 
     @app.get('/api/audio/{audio_id}')
@@ -317,9 +344,13 @@ def create_app(db_path=None,config_path=None):
 
     @app.post('/api/legacy-audio/{audio_id}')
     async def legacy_audio(audio_id:str,request:Request):
-        who=require(request)
+        who=await asyncio.to_thread(require,request)
         if who['role']!='owner': raise PermissionError('Owner access is required to import original audio.')
-        raw=await bounded_body(request,MAX_AUDIO);await asyncio.to_thread(analyze_wav,raw)
+        raw=await bounded_body(request,MAX_AUDIO)
+        return await asyncio.to_thread(process_legacy_audio,audio_id,raw)
+
+    def process_legacy_audio(audio_id,raw):
+        analyze_wav(raw)
         with store.transaction() as db:
             record=db.execute("SELECT 1 FROM recordings WHERE json_extract(body,'$.audioId')=? AND json_extract(body,'$.analysisSource')='legacy-import'",(audio_id,)).fetchone()
             if not record: raise Conflict('Only original audio referenced by imported history can be restored here.')
@@ -328,15 +359,19 @@ def create_app(db_path=None,config_path=None):
             if not existing: store.put_audio(db,audio_id,raw)
         return {'restored':True,'audioId':audio_id}
 
+    def current_event_revision(request):
+        if not actor(request):return None
+        with store.connect() as db:return db.execute('SELECT revision FROM metadata WHERE id=1').fetchone()[0]
+
     @app.get('/api/events')
     async def events(request:Request):
-        require(request)
+        await asyncio.to_thread(require,request)
         async def stream():
             revision=-1
             while not await request.is_disconnected():
-                # Recheck revocation for long-lived connections.
-                if not actor(request): return
-                with store.connect() as db: current=db.execute('SELECT revision FROM metadata WHERE id=1').fetchone()[0]
+                try:current=await asyncio.to_thread(current_event_revision,request)
+                except StorageUnavailable:return
+                if current is None:return
                 if current!=revision:
                     revision=current; yield f'event: workshop\ndata: {json.dumps({"revision":current})}\n\n'
                 else: yield ': heartbeat\n\n'
@@ -345,7 +380,7 @@ def create_app(db_path=None,config_path=None):
 
     @app.post('/api/incidents/{incident_id}/advice')
     async def advice(incident_id:str,request:Request):
-        who=require(request);provider_rate(who,'advice')
+        who=await asyncio.to_thread(require,request);provider_rate(who,'advice')
         payload=json.loads(await bounded_body(request,1000))
         from .connections import incident_advice
         return await asyncio.to_thread(incident_advice,store,incident_id,payload.get('language','en'),provider_config(),who)

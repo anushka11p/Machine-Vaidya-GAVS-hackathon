@@ -13,6 +13,7 @@ ROOT=Path(__file__).resolve().parents[1]
 LANGUAGES={'en':'english','hi':'hindi','kn':'kannada'}
 ASR_LOCK=threading.Lock()
 _loaded=None
+_loaded_fast=None
 
 
 class SpeechError(Exception):pass
@@ -20,13 +21,15 @@ class SpeechError(Exception):pass
 
 def paths(config):
     return (Path(config.get('LOCAL_TTS_PATH') or shutil.which('espeak-ng') or ROOT/'data/models/espeak/eSpeak NG/espeak-ng.exe'),
-            Path(config.get('LOCAL_ASR_PATH') or ROOT/'data/models/whisper-base'))
+            Path(config.get('LOCAL_ASR_PATH') or ROOT/('data/models/whisper-base-ct2' if config.get('LOCAL_ASR_ENGINE')=='faster_whisper' else 'data/models/whisper-base')))
 
 
 def status(config):
     tts,asr=paths(config)
+    fast=config.get('LOCAL_ASR_ENGINE')=='faster_whisper'
+    ready=all((asr/name).is_file() for name in ['model.bin','config.json','tokenizer.json','vocabulary.txt']) if fast else (asr/'model.safetensors').is_file() and (asr/'preprocessor_config.json').is_file()
     return {'provider':'local','configured':tts.is_file(),'tts':{'engine':'eSpeak NG','ready':tts.is_file()},
-            'stt':{'engine':'Whisper base','ready':(asr/'model.safetensors').is_file() and (asr/'preprocessor_config.json').is_file()},
+            'stt':{'engine':'Whisper base (CPU int8)' if fast else 'Whisper base','ready':ready},
             'message':'Synthetic offline voices; machine transcripts require review.'}
 
 
@@ -58,9 +61,11 @@ def transcribe(raw,language,config):
             samples=np.frombuffer(audio.readframes(audio.getnframes()),dtype='<i2').astype(np.float32).reshape(-1,channels).mean(axis=1)/32768
     except (wave.Error,EOFError):raise ValueError('Transcription requires a valid WAV voice report.') from None
     _,directory=paths(config)
-    if not status(config)['stt']['ready']:raise SpeechError('Whisper base is not installed locally. Run scripts/setup_local_speech.py first.')
+    fast=config.get('LOCAL_ASR_ENGINE')=='faster_whisper'
+    if not status(config)['stt']['ready']:raise SpeechError('Local speech recognition is not installed. Run scripts/setup_free_speech.py first.' if fast else 'Whisper base is not installed locally. Run scripts/setup_local_speech.py first.')
     if rate!=16000:
         divisor=math.gcd(rate,16000);samples=resample_poly(samples,16000//divisor,rate//divisor)
+    if fast:return _transcribe_fast(samples,language,directory)
     global _loaded
     # CPU recognition leaves the GPU available for the maintenance model.
     with ASR_LOCK:
@@ -80,5 +85,28 @@ def transcribe(raw,language,config):
             with torch.inference_mode():tokens=model.generate(**inputs,language=LANGUAGES[language],task='transcribe',max_new_tokens=256)
             text=processor.batch_decode(tokens,skip_special_tokens=True)[0].strip()
         except Exception:raise SpeechError('Local transcription failed. The original report is retained; try again or enter an operator note.') from None
+    return _transcript_result(text,language,'whisper-base')
+
+
+def _transcribe_fast(samples,language,directory):
+    global _loaded_fast
+    # Keep the model and lazy segment iteration inside one lock on small hosts.
+    with ASR_LOCK:
+        try:
+            from faster_whisper import WhisperModel
+            if _loaded_fast is None or _loaded_fast[0]!=str(directory):
+                model=WhisperModel(str(directory),device='cpu',compute_type='int8',cpu_threads=1,num_workers=1,local_files_only=True)
+                _loaded_fast=(str(directory),model)
+            segments,_=_loaded_fast[1].transcribe(samples,language=language,task='transcribe',beam_size=1,best_of=1,temperature=0,
+                condition_on_previous_text=False,without_timestamps=True,max_new_tokens=256,vad_filter=False)
+            text=' '.join(segment.text.strip() for segment in segments).strip()
+        except Exception:raise SpeechError('Local transcription failed. The original report is retained; try again or enter an operator note.') from None
+    return _transcript_result(text,language,'whisper-base-int8')
+
+
+def _transcript_result(text,language,model):
     if not text:raise SpeechError('No usable speech was recognized. Listen to the original report.')
-    return {'text':text,'language':language,'provider':'local_whisper','model':'whisper-base'}
+    script={'hi':('\u0900','\u097f'),'kn':('\u0c80','\u0cff')}.get(language)
+    if script and not any(script[0]<=character<=script[1] and character.isalpha() for character in text):
+        raise SpeechError(f'No reliable {LANGUAGES[language].capitalize()} transcript was recognized. The original voice report is retained; retry or enter an operator note.')
+    return {'text':text,'language':language,'provider':'local_whisper','model':model}

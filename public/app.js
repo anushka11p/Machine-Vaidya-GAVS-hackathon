@@ -116,13 +116,19 @@ async function mutate(kind,payload={},submittedForm=null) {
   catch(error){if(!error.network)pendingCommandIds.delete(key);throw error;}finally {saving=false;}
 }
 async function persistPulse(pulse) {
-  try {const result=await api.sendPulse(pulse);await adopt(result.state);return result;}
+  const durableVoice=pulse.kind==='voice';
+  if(durableVoice) {await api.queuePulse(pulse);pendingCount=(await api.pendingPulses()).length;render();}
+  try {
+    const result=await api.sendPulse(pulse);
+    if(durableVoice) {await api.removePending(pulse.id);pendingCount=(await api.pendingPulses()).length;}
+    await adopt(result.state);return result;
+  }
   catch(error) {
-    if(!error.network) throw error;
+    if(!error.network) {if(durableVoice)await api.queuePulse({...pulse,error:error.message});throw error;}
     connected=false;
     // Live transport stops on disconnect. Periodic pulses stay in a durable outbox for explicit reconnect replay.
     if(pulse.sessionId) throw error;
-    await api.queuePulse(pulse);pendingCount=(await api.pendingPulses()).length;render();
+    if(!durableVoice)await api.queuePulse(pulse);pendingCount=(await api.pendingPulses()).length;render();
     return {queued:true};
   }
 }
@@ -388,8 +394,8 @@ async function handleAction(button) {
   if(action==='save-pulse') {
     if(!captured) throw new Error('Record or upload a pulse first.');
     if(voiceReport) {
-      const result=await (await api.request(`/api/machines/${captureMachineId}/voice-notes`,{method:'POST',headers:{'Content-Type':'audio/wav','X-Command-Id':crypto.randomUUID()},body:captured.blob})).json();
-      await adopt(result.state);await closeDialog();toast('Voice report saved to the shared machine timeline.');return;
+      const result=await persistPulse({id:crypto.randomUUID(),machineId:captureMachineId,kind:'voice',mode:machineById(captureMachineId).mode,source:captured.source,blob:captured.blob,capturedAt:captured.capturedAt});
+      await closeDialog();toast(result.queued?'Voice report saved offline. Use Send again in Pending audio when the server returns.':'Voice report saved to the shared machine timeline.');return;
     }
     const kind=document.querySelector('input[name="capture-kind"]:checked').value;
     if(kind==='baseline'&&!document.querySelector('#normal-confirm').checked) throw new Error('Confirm that the machine is operating normally before adding a baseline pulse.');

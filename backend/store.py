@@ -14,11 +14,15 @@ class ClosingConnection(sqlite3.Connection):
 
 
 class Store:
-    def __init__(self,path):
+    def __init__(self,path,remote_url=None,auth_token=None):
         self.path=Path(path); self.path.parent.mkdir(parents=True,exist_ok=True)
+        self.remote=None
+        if remote_url:
+            from .remote_db import RemoteDatabase
+            self.remote=RemoteDatabase(self.path,remote_url,auth_token)
         with self.connect() as db:
+            if not self.remote:db.execute('PRAGMA journal_mode=WAL')
             db.executescript('''
-                PRAGMA journal_mode=WAL;
                 CREATE TABLE IF NOT EXISTS metadata (id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,settings TEXT NOT NULL);
                 INSERT OR IGNORE INTO metadata VALUES (1,0,'{"language":"en"}');
                 CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY,body TEXT NOT NULL);
@@ -41,11 +45,14 @@ class Store:
             ''')
             if 'quality_gap' not in {row['name'] for row in db.execute('PRAGMA table_info(live_sessions)')}:
                 db.execute('ALTER TABLE live_sessions ADD COLUMN quality_gap TEXT')
-            db.execute('PRAGMA user_version=3')
+            db.execute('CREATE TABLE IF NOT EXISTS app_schema (id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL)')
+            db.execute('INSERT INTO app_schema VALUES (1,3) ON CONFLICT(id) DO UPDATE SET version=excluded.version')
+            if not self.remote:db.execute('PRAGMA user_version=3')
 
     def connect(self):
+        if self.remote:return self.remote.connect()
         db=sqlite3.connect(self.path,timeout=15,factory=ClosingConnection)
-        db.row_factory=sqlite3.Row; db.execute('PRAGMA foreign_keys=ON')
+        db.snapshot={};db.row_factory=sqlite3.Row;db.execute('PRAGMA foreign_keys=ON')
         return db
 
     @contextmanager
@@ -59,27 +66,44 @@ class Store:
 
     def state(self,db=None,full=False):
         if db is None:
-            with self.connect() as connection: return self.state(connection,full)
-        meta=db.execute('SELECT * FROM metadata WHERE id=1').fetchone()
+            with self.connect() as connection:
+                if self.remote:connection.execute('BEGIN')
+                return self.state(connection,full)
+        if self.remote:
+            counts=','.join(f'(SELECT COUNT(*) FROM {table}) AS total_{table}' for table in TABLES)
+            meta=db.execute(f'SELECT metadata.*,{counts},(SELECT COALESCE(SUM(length(content)),0) FROM audio) AS audio_bytes FROM metadata WHERE id=1').fetchone()
+            queries=[f"SELECT '{table}' AS collection,body,rowid AS position FROM ({self.rows_query(table,full)})" for table in TABLES]
+            grouped={table:[] for table in TABLES}
+            for row in db.execute('SELECT collection,body FROM ('+' UNION ALL '.join(queries)+') ORDER BY collection,position'):
+                grouped[row['collection']].append(row['body'])
+        else:meta=db.execute('SELECT * FROM metadata WHERE id=1').fetchone()
         state={'version':2,'revision':meta['revision'],'settings':json.loads(meta['settings']),'backend':'sqlite'}
         for table in TABLES:
-            if table=='recordings' and not full:
-                query="SELECT body FROM (SELECT body,rowid,kind,ROW_NUMBER() OVER(PARTITION BY machine_id,mode,kind ORDER BY created_at DESC,rowid DESC) AS position FROM recordings) WHERE position<=CASE WHEN kind='baseline' THEN 300 ELSE 120 END ORDER BY rowid"
-            elif table=='events' and not full: query='SELECT body FROM (SELECT body,rowid FROM events ORDER BY rowid DESC LIMIT 300) ORDER BY rowid'
-            else: query=f'SELECT body FROM {table} ORDER BY rowid'
-            state[table]=[json.loads(row['body']) for row in db.execute(query)]
-        state['totals']={table:db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] for table in TABLES}
-        state['storage']={'audioBytes':db.execute('SELECT COALESCE(SUM(length(content)),0) FROM audio').fetchone()[0],'audioLimitBytes':int(__import__('os').environ.get('MV_AUDIO_LIMIT_MB','1024'))*1024*1024,'monitorHistoryPerProfile':120,'baselineSessionsPerProfile':300}
+            bodies=grouped[table] if self.remote else [row['body'] for row in db.execute(self.rows_query(table,full))]
+            state[table]=[json.loads(body) for body in bodies]
+            db.snapshot[table]={row['id']:body for row,body in zip(state[table],bodies)}
+        state['totals']={table:meta['total_'+table] if self.remote else db.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] for table in TABLES}
+        used=meta['audio_bytes'] if self.remote else db.execute('SELECT COALESCE(SUM(length(content)),0) FROM audio').fetchone()[0]
+        state['storage']={'audioBytes':used,'audioLimitBytes':int(__import__('os').environ.get('MV_AUDIO_LIMIT_MB','1024'))*1024*1024,'monitorHistoryPerProfile':120,'baselineSessionsPerProfile':300}
         from .cases import evaluation_counts
         state['evaluation']=evaluation_counts(state)
         return state
+
+    def rows_query(self,table,full):
+        if table=='recordings' and not full:
+            return "SELECT body,rowid FROM (SELECT body,rowid,kind,ROW_NUMBER() OVER(PARTITION BY machine_id,mode,kind ORDER BY created_at DESC,rowid DESC) AS position FROM recordings) WHERE position<=CASE WHEN kind='baseline' THEN 300 ELSE 120 END ORDER BY rowid"
+        if table=='events' and not full:return 'SELECT body,rowid FROM (SELECT body,rowid FROM events ORDER BY rowid DESC LIMIT 300) ORDER BY rowid'
+        return f'SELECT body,rowid FROM {table} ORDER BY rowid'
 
     def save(self,db,state):
         for table in TABLES:
             for row in state[table]:
                 body=json.dumps(row,ensure_ascii=False,allow_nan=False)
-                current=db.execute(f'SELECT body FROM {table} WHERE id=?',(row['id'],)).fetchone()
-                if current and current['body']==body: continue
+                if table in db.snapshot:
+                    if db.snapshot[table].get(row['id'])==body:continue
+                else:
+                    current=db.execute(f'SELECT body FROM {table} WHERE id=?',(row['id'],)).fetchone()
+                    if current and current['body']==body:continue
                 if table=='recordings':
                     db.execute('INSERT INTO recordings VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body',(row['id'],row['machineId'],row['mode'],row['kind'],row['createdAt'],body))
                 elif table=='incidents':

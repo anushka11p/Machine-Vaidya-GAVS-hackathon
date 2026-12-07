@@ -1,4 +1,4 @@
-// The API owns mutations; this database is an offline cache and durable pulse outbox.
+// The API owns mutations; this database is an offline cache and durable audio outbox.
 let dbPromise;
 function database() {
   return dbPromise??=new Promise((resolve,reject)=>{
@@ -35,7 +35,7 @@ export async function request(path,options={},retried=false) {
     }
     const data=await response.json().catch(()=>({}));
     const error=new Error(data.error|| (typeof data.detail==='string'?data.detail:'The request could not be completed.'));
-    error.status=response.status;throw error;
+    error.status=response.status;if([502,503,504].includes(response.status))error.network=true;throw error;
   }
   return response;
 }
@@ -44,6 +44,11 @@ export async function command(kind,payload={},id=crypto.randomUUID()) {
   return (await request('/api/commands',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,kind,payload})})).json();
 }
 export async function sendPulse(pulse) {
+  if(pulse.kind==='voice') {
+    const headers={'Content-Type':'audio/wav','X-Command-Id':pulse.id};
+    if(pulse.capturedAt) headers['X-Captured-At']=pulse.capturedAt;
+    return (await request(`/api/machines/${encodeURIComponent(pulse.machineId)}/voice-notes`,{method:'POST',headers,body:pulse.blob})).json();
+  }
   const headers={'Content-Type':'audio/wav','X-Command-Id':pulse.id,'X-Pulse-Kind':pulse.kind,'X-Profile':pulse.mode,'X-Pulse-Source':pulse.source,'X-Normal-Confirmed':String(!!pulse.normalConfirmed)};
   if(pulse.sessionId) headers['X-Live-Session']=pulse.sessionId;
   if(pulse.offlineSession) headers['X-Offline-Session']=pulse.offlineSession;

@@ -6,7 +6,7 @@ from pathlib import Path
 from .local_ai import runtime_status
 from .local_speech import LANGUAGES,SpeechError as ProviderFailure,synthesize,transcribe,status as speech_status
 
-CONFIG_KEYS={'AI_PROVIDER','LYZR_API_KEY','LYZR_AGENT_ID','LYZR_USER_ID','LOCAL_MODEL','OLLAMA_BASE_URL','LOCAL_TTS_PATH','LOCAL_ASR_PATH','MV_AUDIO_LIMIT_MB','MV_ENV','MV_PUBLIC_URL','MV_OWNER_PASSWORD','RENDER_EXTERNAL_URL'}
+CONFIG_KEYS={'MV_STORAGE','TURSO_DATABASE_URL','TURSO_AUTH_TOKEN','LOCAL_ASR_ENGINE','AI_PROVIDER','LYZR_API_KEY','LYZR_AGENT_ID','LYZR_USER_ID','LOCAL_MODEL','OLLAMA_BASE_URL','LOCAL_TTS_PATH','LOCAL_ASR_PATH','MV_AUDIO_LIMIT_MB','MV_ENV','MV_PUBLIC_URL','MV_OWNER_PASSWORD','RENDER_EXTERNAL_URL'}
 
 def read_config(path):
     config={key:os.environ[key].strip() for key in CONFIG_KEYS if key in os.environ}

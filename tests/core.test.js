@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMachine, emptyState, addMeasurement, statusFor, draftPlan, decidePlan, completeRepair } from '../public/core.js';
+import { createMachine, emptyState, addMeasurement, statusFor, draftPlan, decidePlan, completeRepair, explanation } from '../public/core.js';
+
+test('condition explanations follow repair stage and preserve original evidence',()=>{
+  const machine={name:'Fan 1'},evidence={score:12.345,mode:'standard',band:'high'};
+  const detected={status:'detected',evidence};
+  assert.match(explanation(machine,detected),/three checks/);
+  assert.doesNotMatch(explanation(machine,detected),/12\.345|deviation score|strongest/);
+  assert.match(explanation(machine,{...detected,status:'approved'}),/plan is approved/);
+  assert.match(explanation(machine,{...detected,status:'awaiting_verification'}),/not verified yet/);
+  assert.doesNotMatch(explanation(machine,{...detected,status:'awaiting_verification'}),/Ask a mechanic/);
+  assert.match(explanation(machine,{...detected,status:'resolved',verificationId:'fresh-check'}),/check after the repair/);
+  for(const language of ['hi','kn'])assert(!/[A-Za-z]{3,}/.test(explanation({name:'7'},detected,language)));
+  assert.deepEqual(detected.evidence,evidence);
+});
 
 const feature = (changed = false) => ({ vector: [ -2, -3, -3, changed ? 2 : -3, -3, -3, -3, -3 ], rms:0.12, peak:0.2, clipping:0, duration:30, dominantHz:changed ? 900 : 250, waveform:[0,0.1,-0.1] });
 function setup() {

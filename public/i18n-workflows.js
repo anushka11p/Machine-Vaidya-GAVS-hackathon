@@ -1,5 +1,12 @@
 // Owner actions and their feedback, shared by dialogs and asynchronous updates.
 export default [
+['Voice report saved offline. Use Send again in Pending audio when the server returns.','आवाज़ फ़ोन में सेव है। कनेक्शन आने पर बाकी रिकॉर्डिंग में फिर भेजें दबाएँ।','ಧ್ವನಿ ಫೋನ್‌ನಲ್ಲಿ ಉಳಿದಿದೆ. ಸಂಪರ್ಕ ಬಂದಾಗ ಬಾಕಿ ಧ್ವನಿಯಲ್ಲಿ ಮತ್ತೆ ಕಳುಹಿಸಿ ಒತ್ತಿರಿ.'],
+['Workshop storage is temporarily unavailable. Keep the recording and retry when connected.','डेटा सेव करने का कनेक्शन अभी नहीं है। रिकॉर्डिंग रखें और कनेक्शन आने पर फिर भेजें।','ಮಾಹಿತಿ ಉಳಿಸುವ ಸಂಪರ್ಕ ಈಗ ಲಭ್ಯವಿಲ್ಲ. ರೆಕಾರ್ಡಿಂಗ್ ಉಳಿಸಿಕೊಳ್ಳಿ ಮತ್ತು ಸಂಪರ್ಕ ಬಂದಾಗ ಮತ್ತೆ ಕಳುಹಿಸಿ.'],
+['Workshop storage could not connect. Check the database configuration and retry.','डेटा स्टोरेज नहीं जुड़ा। सर्वर पर डेटाबेस का सेटअप जाँचकर फिर कोशिश करें।','ಮಾಹಿತಿ ಸಂಗ್ರಹಕ್ಕೆ ಸಂಪರ್ಕವಾಗಲಿಲ್ಲ. ಸರ್ವರ್‌ನಲ್ಲಿ ಡೇಟಾಬೇಸ್ ಸೆಟಪ್ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.'],
+['No reliable Hindi transcript was recognized. The original voice report is retained; retry or enter an operator note.','हिन्दी में आवाज़ सही तरह लिखी नहीं जा सकी। मूल आवाज़ सेव है। फिर कोशिश करें या जानकारी लिखें।','ಹಿಂದಿ ಧ್ವನಿಯನ್ನು ನಂಬಿಕೆಯಿಂದ ಪಠ್ಯವಾಗಿಸಲಾಗಲಿಲ್ಲ. ಮೂಲ ಧ್ವನಿ ಉಳಿದಿದೆ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ಟಿಪ್ಪಣಿ ಬರೆಯಿರಿ.'],
+['No reliable Kannada transcript was recognized. The original voice report is retained; retry or enter an operator note.','कन्नड़ में आवाज़ सही तरह लिखी नहीं जा सकी। मूल आवाज़ सेव है। फिर कोशिश करें या जानकारी लिखें।','ಕನ್ನಡ ಧ್ವನಿಯನ್ನು ನಂಬಿಕೆಯಿಂದ ಪಠ್ಯವಾಗಿಸಲಾಗಲಿಲ್ಲ. ಮೂಲ ಧ್ವನಿ ಉಳಿದಿದೆ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ಟಿಪ್ಪಣಿ ಬರೆಯಿರಿ.'],
+['Local transcription failed. The original report is retained; try again or enter an operator note.','आवाज़ को लिखने में दिक्कत हुई। मूल आवाज़ सेव है। फिर कोशिश करें या जानकारी लिखें।','ಧ್ವನಿಯನ್ನು ಪಠ್ಯವಾಗಿಸುವಲ್ಲಿ ಸಮಸ್ಯೆಯಾಗಿದೆ. ಮೂಲ ಧ್ವನಿ ಉಳಿದಿದೆ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ಟಿಪ್ಪಣಿ ಬರೆಯಿರಿ.'],
+['No usable speech was recognized. Listen to the original report.','आवाज़ समझ में नहीं आई। मूल रिकॉर्डिंग सुनें।','ಧ್ವನಿ ಅರ್ಥವಾಗಲಿಲ್ಲ. ಮೂಲ ರೆಕಾರ್ಡಿಂಗ್ ಆಲಿಸಿ.'],
 ['Saved advice is in {language}.','सेव की हुई सलाह {language} में है।','ಉಳಿಸಿದ ಸಲಹೆ {language} ಭಾಷೆಯಲ್ಲಿದೆ.'],
 ['Choose a suitable time','सुविधाजनक समय लिखें','ಸೂಕ್ತ ಸಮಯ ಬರೆಯಿರಿ'],
 ['Review before approval','मंज़ूरी से पहले जाँचें','ಅನುಮೋದಿಸುವ ಮೊದಲು ಪರಿಶೀಲಿಸಿ'],
