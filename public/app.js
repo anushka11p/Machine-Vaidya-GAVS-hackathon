@@ -566,12 +566,12 @@ function watchWorkshop() {
     const revision=JSON.parse(event.data).revision;
     pendingRevision=Math.max(pendingRevision,revision);scheduleRefresh();
   });
-  eventSource.onerror=()=>{connected=false;liveNeedsRecovery=!!liveSession;pendingRevision=Math.max(pendingRevision,(state?.revision??0)+1);scheduleRefresh();if(state)render();};
+  eventSource.onerror=()=>{liveNeedsRecovery=!!liveSession;scheduleRefresh(true);};
   eventSource.onopen=async()=>{
     const wasOffline=!connected;
     try {
       if((wasOffline||liveNeedsRecovery)&&liveSession) await restoreLiveSession();
-      connected=true;if(pendingCount)await syncPending();pendingRevision=Math.max(pendingRevision,(state?.revision??0)+1);scheduleRefresh();if(state)render();
+      connected=true;if(pendingCount)await syncPending();scheduleRefresh(true);if(state)render();
     } catch(error){if(liveCapture)await stopLive(error.message);else toast(error.message);}
   };
 }
@@ -587,15 +587,18 @@ async function restoreLiveSession() {
   })();
   try{return await liveRecovery;}finally{liveRecovery=null;}
 }
-function scheduleRefresh() {
+function scheduleRefresh(force=false) {
   clearTimeout(refreshTimer);
-  if(pendingRevision<=(state?.revision??0)) return;
+  if(!force&&pendingRevision<=(state?.revision??0)) return;
   refreshTimer=setTimeout(async()=>{
-    if(busy||saving||syncing){scheduleRefresh();return;}
+    if(busy||saving||syncing){scheduleRefresh(force);return;}
     try {await adopt(await api.workshop());if(pendingRevision<=(state?.revision??0))pendingRevision=0;else scheduleRefresh();}
     catch(error){if(error.status===401){eventSource?.close();if(liveCapture)await stopLive('Device access ended.');app.innerHTML=pairPage();}else{connected=false;render();}}
   },300);
 }
+// Some hosting proxies interrupt event streams while ordinary requests still work.
+// Confirm reachability with HTTP and poll at a bounded rate until streaming returns.
+setInterval(()=>{if(state&&!document.hidden&&eventSource&&eventSource.readyState!==EventSource.OPEN)scheduleRefresh(true);},10000);
 async function reconnect() {
   const shared=await api.workshop();
   if((!connected||liveNeedsRecovery)&&liveSession)await restoreLiveSession();

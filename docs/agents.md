@@ -9,7 +9,7 @@ LYZR_AGENT_ID=your_deployed_agent_id
 LYZR_USER_ID=your_account_email
 ```
 
-Settings → Check AI connection uses a read-only agent lookup. Generating a proposal spends inference credits; unchanged proposals are cached. The server sends measured sound features and recent saved observations/quotes, never raw machine WAVs. Each request has a unique session and must return validated JSON. Agent errors cannot change the saved plan. Only the owner approves a proposal. Updating .env is loaded for the next request; no credential is exposed through status or frontend files.
+The owner-only provider verification endpoint uses a read-only agent lookup; configuration instructions are in the provider setup guide. Generating a proposal spends inference credits; unchanged proposals are cached. The server sends measured sound features and recent saved observations/quotes, never raw machine WAVs. Each request has a unique session and must return validated JSON. Agent errors cannot change the saved plan. Only the owner approves a proposal. Updating .env is loaded for the next request; no credential is exposed through status or frontend files.
 
 ## Agent instructions
 
