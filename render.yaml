@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: machine-vaidya
+    runtime: docker
+    plan: standard
+    numInstances: 1
+    healthCheckPath: /api/health
+    disk:
+      name: workshop
+      mountPath: /data
+      sizeGB: 10
+    envVars:
+      - key: MV_ENV
+        value: production
+      - key: MV_DATABASE
+        value: /data/workshop.sqlite3
+      - key: FORWARDED_ALLOW_IPS
+        value: '*'
+      - key: MV_OWNER_PASSWORD
+        generateValue: true
+      - key: AI_PROVIDER
+        value: lyzr
+      - key: LYZR_API_KEY
+        sync: false
+      - key: LYZR_AGENT_ID
+        sync: false
+      - key: LYZR_USER_ID
+        sync: false
+

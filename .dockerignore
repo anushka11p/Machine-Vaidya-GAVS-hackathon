@@ -1,0 +1,17 @@
+.env
+.env.*
+data
+test-results
+.git
+.agents
+.codex
+.venv
+node_modules
+__pycache__
+**/__pycache__
+*.log
+*.pptx
+*.pyc
+
+
+release/

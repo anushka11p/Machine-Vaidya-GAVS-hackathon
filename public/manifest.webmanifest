@@ -1,0 +1,10 @@
+{
+  "name": "Machine Vaidya",
+  "short_name": "Vaidya",
+  "description": "A pulse check for every machine",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f1ea",
+  "theme_color": "#670626",
+  "icons": [{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]
+}

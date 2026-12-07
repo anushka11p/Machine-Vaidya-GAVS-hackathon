@@ -1,0 +1,11 @@
+.env
+.env.production
+__pycache__/
+*.pyc
+node_modules/
+test-results/
+.venv/
+server*.log
+data/
+
+release/
