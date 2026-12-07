@@ -4,7 +4,7 @@ The approved interface uses Cherry #670626 and Warm Ivory #F7F1EA, with Overview
 
 | Requirement | Executed evidence | Result |
 | --- | --- | --- |
-| Normal learning, AudioWorklet listening, actual normal/changed PCM, persistent alerts, owner approval and repair verification | test-results/product-1796643335704 | Passed; isolated test database and controlled microphone audio |
+| Normal learning, AudioWorklet listening, actual normal/changed PCM, persistent alerts, owner approval and repair verification | test-results/product-1796643884239 | Passed; isolated test database and controlled microphone audio |
 | Offline capture, original-audio replay, expired-session recovery, microphone cancellation, pending-download/removal and worker voice through 503/offline reload | Same product browser run | Passed; original WAV hash, command ID, capture time and exactly-once replay checked |
 | English/Hindi/Kannada registration, labels, errors, repair dialogs, pairing and literal owner data | test-results/language-1796642972142 | Passed; includes both setup guides and switching back to English |
 | Template and data-preservation regressions; saved advice after language changes; voice outbox routing | npm test: 22 tests | Passed |
@@ -19,7 +19,7 @@ The approved interface uses Cherry #670626 and Warm Ivory #F7F1EA, with Overview
 
 Render Free is live at https://machine-vaidya.onrender.com on service srv-dcb9ljom7kps73bci6v0, using the Turso libSQL database in Mumbai. Public HTTPS health returns 200 with storage=libsql. Hosted owner sign-in and English/Hindi/Kannada rendering are verified. A hosted streaming interruption exposed a false-offline pairing issue; the tested HTTP fallback is included in the release. The local release archive contains source and deployment definitions, not runtime secrets or workshop records.
 
-Physical Android guided setup/continuous listening still requires the user's phone test. A saved real baseline and pairing record prove prior phone ingestion, not completion of the remaining two normal rounds or continuous capture. Native-speaker validation and industrial accuracy are not established by the controlled software tests. Whisper transcripts and AI proposals remain reviewable suggestions.
+The user explicitly deferred the physical Android guided setup/continuous listening test. Controlled browser microphone tests cover those software flows; the physical phone test is not claimed complete. Native-speaker validation and industrial accuracy are not established by the controlled software tests. Whisper transcripts and AI proposals remain reviewable suggestions.
 
 ## Repository handoff
 
@@ -29,9 +29,13 @@ The original repository had only the idea README. The complete app is prepared l
 
 - `Dockerfile.free` uses pinned CTranslate2 Whisper base CPU int8, one worker, no PyTorch/Transformers, and eSpeak NG. Isolated constrained tests completed at 387.44 MiB peak for the full three-language synthetic run under 512 MiB/no swap/0.1 CPU. A 27.49-second English report peaked at 404.96 MiB. Production PORT startup succeeded at 0.1 CPU.
 - English generated speech was transcribed correctly. Hindi/Kannada robotic speech produced unreliable results; wrong-script transcripts are rejected, original audio is retained, and the error advises retrying or entering a note. Native human recognition accuracy remains unverified. All three TTS languages produced valid WAVs.
-- `tests/test_remote_store.py` runs 23 product/transaction/row/error contracts against the actual libSQL SDK SQL engine, with only cloud transport simulated. These pass. Real cloud startup, authentication and reads now work. Original-audio cloud round trips and persistence after a hosted service restart remain separate checks.
+- `tests/test_remote_store.py` runs 23 product/transaction/row/error contracts against the actual libSQL SDK SQL engine, with only cloud transport simulated. These pass. Real cloud startup, authentication and reads now work. A 30-second, 48 kHz original WAV (2,880,044 bytes) was committed through the actual SDK to Turso, read through an independent connection with an identical SHA-256, then removed. Hosted owner sign-in survived the actual Render service replacement. The physical Android test was deferred by the user.
 - Remote snapshots are read in two SQL queries, preserve row ordering, and avoid per-record unchanged-row queries. Remote writes commit to the primary; a storage outage returns 503 and original audio can be queued/replayed using its idempotency key. Worker voice reports are committed to IndexedDB before the first send, including the original WAV, command ID and capture time.
 - Seven async-storage regressions verify that synchronous SQL stays off the ASGI event loop in uploads, authentication, provider requests and streaming updates. They also verify exactly-once voice replay, original WAV preservation, capture-time boundaries and compatibility with earlier voice-request fingerprints.
 - The native workstation keeps SQLite and existing devices/recordings. Render Free has no disk and requires explicit Turso credentials rather than falling back silently to local-only storage.
 
 - `tests/connectivity-browser.cjs` proves that an interrupted event stream cannot disable pairing when HTTP remains healthy, retry polling stays bounded, an actual HTTP outage disables online actions, and recovery restores them.
+
+## Final deployed checks
+
+Render Free serves the tested connection fallback from commit db95b8b. Public health reports HTTP 200 and libsql storage; cloud owner sign-in, pairing-code generation, session persistence through service replacement and all three interface languages were observed. Live status confirms Lyzr configuration and ready eSpeak NG/CPU int8 Whisper assets. The full browser journey passes after the hosted-connection fix. The live workshop starts empty, and the local preview retains all six machines, 29 recordings and the paired phone. No real workshop history was migrated or removed.
