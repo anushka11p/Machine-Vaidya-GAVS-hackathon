@@ -1,0 +1,34 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      MV_ENV: production
+      MV_DATABASE: /data/workshop.sqlite3
+      # Only Caddy can reach the application port on this private network.
+      FORWARDED_ALLOW_IPS: '*'
+    volumes:
+      - workshop:/data
+    expose:
+      - '8000'
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      MV_DOMAIN: ${MV_DOMAIN:?Set MV_DOMAIN in .env.production}
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+volumes:
+  workshop:
+  caddy_data:
+  caddy_config:
+

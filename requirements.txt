@@ -1,0 +1,12 @@
+fastapi>=0.115,<1
+uvicorn>=0.32,<1
+numpy>=2,<3
+cryptography>=46,<47
+httpx>=0.28,<1
+
+# Local speech recognition; maintenance advice uses Lyzr (Ollama is optional).
+scipy>=1.16,<2
+torch>=2.6,<3
+transformers>=4.53,<5
+huggingface-hub>=0.33,<1
+safetensors>=0.4,<1

@@ -1,0 +1,17 @@
+{
+  "name": "machine-vaidya",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline machine pulse checks and owner-approved maintenance",
+  "scripts": {
+    "start": "python server.py --port 51873",
+    "test": "node --test tests/*.test.js",
+    "check": "node --check public/app.js && node --check public/ui.js && node --check public/product-ui.js && node --check public/client.js && node --check public/live.js && node --check public/core.js && node --check public/signal.js && node --check public/audio.js && node --check public/storage.js && node --check public/agents.js && node --check public/demo.js && node --check public/recorder-worklet.js && node --check public/sw.js && python -m unittest discover -s tests -p test_*.py",
+    "test:product": "node tests/product-browser.cjs",
+    "test:local": "node tests/local-browser.cjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

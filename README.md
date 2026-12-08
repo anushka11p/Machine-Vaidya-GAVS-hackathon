@@ -1,154 +1,90 @@
 # Machine Vaidya
 
-**A pulse check for every machine.**
+Connected acoustic monitoring and owner-managed maintenance for small workshops. The original idea and roadmap are preserved in [submission context](docs/submission-context.md).
 
-Machine Vaidya listens to the old machines in small factories, learns what *normal* sounds like for each one, flags unusual changes early, and helps the owner plan the repair before production stops.
+## Run and connect
 
-> **Tech4Bharat 2026 (GAVS Hackathon)** · Theme: Industrial Manufacturing · Problem statement 4.3 · Agentic AI
->
-> **Status:** idea stage. The prototype is being built in the prototype round (23 Nov – 15 Dec 2026).
+- Desktop: **http://localhost:51873/**
+- Android on the same Wi-Fi: **https://192.168.31.88:5443/** (current computer address)
+- On the desktop, open **Phones**, follow its Android certificate guide and generate a pairing code. Enter the code on the phone. Never bypass a certificate warning.
 
----
+The assistant must keep this project's server running during development. Temporary test servers are separate. Reuse the existing preview rather than launching duplicates. `start-server.cmd` starts the desktop/API server; with `data/mobile-access.json` present, it also starts LAN HTTPS on 5443 and a public-CA-certificate-only download endpoint on 5442. No firewall settings or public tunnels are changed.
 
-## The problem
+Python 3.11+ and the packages in `requirements.txt` are required (already installed here):
 
-Powerlooms, flour mills, pump sets and small machine shops run old, often second-hand equipment with no condition monitoring and no maintenance team. The owner *is* the maintenance department and judges machine health by sound and feel.
-
-- **Today:** machines run until they fail. Then the owner calls whichever mechanic is free and sends someone to town for the part.
-- **What it costs:** lost production days, missed deliveries, emergency prices for parts, and wages paid to idle workers.
-- **What makes it hard:** there is no labelled fault data, so anything useful has to learn from weeks of normal running on ageing machines, and keep working offline.
-
-## The solution
-
-| Step | What happens |
-|---|---|
-| **1. Listen** | A phone held to each machine for 30 seconds a day, or a low-cost fixed sensor, records sound and vibration. |
-| **2. Learn normal** | Weeks of normal running teach the system each machine's own "pulse". No fault data is needed. |
-| **3. Flag drift** | When sound or vibration drifts from normal and stays drifted, it raises an early warning with an urgency level. |
-| **4. Act** | AI agents plan the repair, book the mechanic and check the part. The owner approves with one tap on WhatsApp. |
-
-The owner gets everything on WhatsApp, by voice, in **Kannada or Hindi**. Every decision to stop a machine stays with the owner.
-
-## Architecture
-
-```mermaid
-flowchart LR
-  subgraph Sense
-    A[Phone pulse rounds<br/>mic and motion sensor]
-    B[Fixed sensor kit<br/>mains-powered, no battery]
-    C[Voice notes from<br/>workers and mechanics]
-  end
-  subgraph Device["On the device (works offline)"]
-    D[Feature extraction<br/>sound and vibration bands]
-    E[Per-machine baseline]
-    F[Drift score and urgency]
-  end
-  subgraph Agents["Agents on Lyzr"]
-    G{{Manager agent}}
-    H[Watch agent]
-    I[Repair planner]
-    J[Parts agent]
-  end
-  subgraph People
-    K[Owner approves on WhatsApp]
-    L[Mechanic gets a weekly job list]
-    M[Parts dealer quotes early]
-  end
-  A --> D
-  B --> D
-  D --> E --> F --> G
-  C --> G
-  G --> H
-  G --> I
-  G --> J
-  H --> K
-  I --> K
-  I --> L
-  J --> M
+```powershell
+python -m pip install -r requirements.txt
+python server.py --port 51873
 ```
 
-**Signal models do the listening. Language models only explain and plan. Nothing stops a machine without the owner.**
+For another Wi-Fi address, run `python mobile_setup.py --ip YOUR_COMPUTER_WIFI_IP`, then restart this project server. The phone must install the generated workshop CA itself before Chrome can access its microphone. The guide explains certificate trust and removal. Private keys stay under ignored `data/tls/`; only the public CA certificate is downloadable.
 
-### The agents
+## Working product flow
 
-| Agent | Job | Guardrail |
-|---|---|---|
-| **Watch agent** | Decides whether a change is real or noise, combines sensor data with workers' voice notes, and explains it to the owner in Kannada or Hindi. | Never stops a machine. |
-| **Repair planner** | Finds an idle window (shift change, planned power cut), books an available mechanic, and protects urgent orders. | The owner approves every plan. |
-| **Parts agent** | Asks local spare-part dealers for price and stock *before* the breakdown, so there's no emergency pricing. | Only quotes; the owner orders. |
+1. Add a real machine, location, listening position and load. A new backend starts empty; existing browser history is imported once with provenance preserved. The Overview shows only your real machines.
+2. On the same phone and marked position, open Listen. If learning is incomplete, confirm normal operation and choose Finish setup & monitor: remaining 30-second normal rounds are saved automatically before monitoring starts. You can alternatively collect three normal rounds manually. Aim for 30 seconds. Record in-browser or upload 3–45 second audio. Three sessions establish a **provisional** baseline; they do not establish industrial accuracy.
+3. Open **Listen**. After you grant microphone permission, actual input levels appear and nonoverlapping four-second WAV windows reach the backend. Server-side FFT features are compared only with this machine and load. Keep the phone safely near one machine, with the screen and page open.
+4. Three consecutive compatible changed windows create one incident. Normal readings, rejected audio, session changes and long gaps break persistence. Evidence includes frequency bands, energy ratio, dominant-frequency change, urgency and inspection hypotheses. A component fault or failure date is never claimed as confirmed.
+5. Save worker text observations and original voice recordings on the shared timeline. Voice reports are playable and are not scored as machine sound. Whisper base transcribes them locally on request; machine transcripts require review.
+6. Open **Repairs**, generate a Lyzr proposal or write an inspection plan, then approve or defer it. Arrange the mechanic visit directly; the app does not send bookings automatically. Historical contacts, quotes and visits remain stored, but their separate desk is no longer in the simplified interface.
+7. Log mechanic findings after approval. A matching normal follow-up captured after the repair verifies it. Uploaded verification audio also requires explicit confirmation that it was recorded after the repair.
 
-## How it learns without labelled fault data
+## Backend and offline behavior
 
-- **Its own normal:** each machine is compared only with itself, at the same speed and load.
-- **Its neighbours:** in a shed of identical looms, the odd one out shows up from day one.
-- **People as data:** workers' voice notes ("loom 7 is knocking") and mechanics' repair notes are linked to the machine's timeline. Over time they become the fault labels that don't exist today, so the system moves from "something changed" to "this looks like a worn bearing".
+FastAPI + Uvicorn serve commands, bounded audio ingestion, protected playback/download, snapshots, exports, devices and server-sent update events. SQLite WAL stores indexed machines, recordings, incidents, events, contacts, quotations, services, raw audio, idempotency IDs and paired devices. Transactions serialize mutations. Retrying a request cannot duplicate its operation; reusing an ID for different data is rejected.
 
-We report accuracy only after measuring it: first on public machine-sound data ([DCASE 2020 Task 2](https://dcase.community/challenge2020/task-unsupervised-detection-of-anomalous-sounds), [MIMII](https://zenodo.org/record/3384388)), then on our own field recordings.
+Desktop ownership is granted only through loopback. LAN clients require a five-minute, single-use pairing code. Owner/operator tokens are hashed at rest, expire after 30 days and can be revoked. Operators can record and observe; approvals, contact changes, pairing and local AI proposal requests require an owner. API docs: `/api/docs`.
 
-## Design principles
+SQLite is authoritative across devices. IndexedDB is an offline cache and durable pulse outbox. A cached, calibrated workshop can start a new session entirely offline or continue during network loss; on-device results are explicitly provisional. Original audio, timestamps and IDs are replayed for backend verification on reconnect. Offline-created sessions are identified as imported offline evidence. Reconnection begins a new live session. Backgrounding, a disconnected microphone or processing overload stops capture visibly.
 
-- **Owner decides.** Agents recommend; only the owner can stop a machine.
-- **Offline first.** Scoring runs on the device and syncs when the signal returns.
-- **Voice first.** WhatsApp, Kannada and Hindi, no dashboards to learn.
-- **Honest claims.** We flag unusual changes that often come before a breakdown. We don't claim to predict failure dates. Simulated faults are labelled.
-- **Safe hardware.** Fixed kits are mains-powered with no battery. We never leave old phones charging on machines next to cotton lint.
+**Offline outbox** shows rejected uploads and recovery actions. One invalid entry does not block later valid pulses. Download a pending WAV before explicitly removing its local copy. Recording stops at 300 queued windows to bound device storage. Offline approvals and service confirmations are not silently accepted.
 
-## Planned tech stack
+Snapshots contain 120 recent monitoring windows and 300 normal sessions per machine/load, plus 300 recent events. Full history remains in SQLite and JSON export. The baseline uses only confirmed normal sessions; monitoring never trains it automatically. Writes are incremental. Original audio has a default **1024 MB budget**, configurable through `MV_AUDIO_LIMIT_MB` in `.env`; capture stops at the budget and no audio is silently deleted. JSON exports omit raw audio. Download WAVs separately and back up `data/` with the server stopped or SQLite's backup API.
 
-| Layer | Plan |
-|---|---|
-| Pulse-round app | Android, on-device feature extraction and baseline scoring |
-| Fixed sensor kit | Low-cost microcontroller with a MEMS accelerometer and microphone, mains-powered |
-| Models | Unsupervised per-machine baselines, benchmarked on DCASE / MIMII |
-| Agents | [Lyzr](https://docs.lyzr.ai/) Manager agent with Watch, Repair planner and Parts agents |
-| Messaging | WhatsApp Business Platform |
-| Speech | Kannada and Hindi via Bhashini or Sarvam |
+Imported browser features are marked `legacy-import`; they are not represented as backend-analyzed raw audio. Legacy WAVs are transferred from their original browser to the backend when that browser reconnects; unavailable originals are reported rather than fabricated.
 
-## Demo
+## AI, speech and deployment
 
-A table fan with tape on one blade triggers an early warning live. The agent explains it in Kannada and drafts a repair plan, and the owner approves it on WhatsApp. Recordings from real machines show the drift building over time.
+The active maintenance adviser is the configured **Lyzr Agent Studio** agent. The API key, agent ID and user ID stay on the server. Watch, Planner, Parts and Manager are four validated sections from one inference; unchanged proposals are cached. The normal-audio-v2 acoustic model governs condition independently. Owner approval is always separate. [Agent configuration](docs/agents.md).
 
-## Field validation (before 15 Dec)
+Whisper base transcribes worker voice reports on CPU; eSpeak NG speaks English, Hindi and Kannada. The production image includes their runtime assets. Ollama/Qwen is an optional workstation fallback only when AI_PROVIDER=local is selected explicitly.
 
-We're visiting powerloom units, flour mills and machine shops to answer the brief's six questions:
+[Render and Docker deployment](docs/deployment.md) covers persistent storage, HTTPS and owner sign-in. `render.yaml` selects a Free Docker web service with durable Turso libSQL storage; it does not itself publish the app. The free image uses CTranslate2 Whisper base CPU int8 and needs no GPU. The simplified UI contains **Overview, Machines, Listen, Repairs and Phones**, with English/Hindi/Kannada language selection.
 
-1. Which machine failed last, how long was it down, and what did it cost?
-2. What did workers notice before it failed?
-3. How long does it take to find a technician and a part?
-4. Are there idle windows when repairs could happen without losing output?
-5. What are power and phone signal like on the shop floor?
-6. What record of past repairs exists?
+Owner-reviewed noise/load alerts can be closed without claiming a repair; repeated alerts pause for five minutes while measurements continue. Mechanic-confirmed causes become searchable history only after a fresh normal verification pulse. Similar past signatures are historical references, not a current fault classification.
 
-**Targets:**
+WhatsApp messaging, live dealer inventory, automated bookings, vibration hardware and separation of overlapping machines are not connected. Saved quotations and visits are actual owner-entered records.
 
-- 10 owners, 10 workers, 5 mechanics and 3 parts dealers.
-- Normal-running recordings from at least 5 machines.
-- 1–2 pilot units.
+One phone monitors one machine at a time. Physical Android microphone behavior, MIMII/DCASE evaluation, false alarms per machine-week, confirmed fault classification, lead time and production savings need field evidence. Controlled audio tests prove software behavior only.
 
-## Business model
+## Verification and modules
 
-- **Owners:** a monthly fee per machine, priced well below the cost of one day of downtime. The exact price comes from field data.
-- **Mechanics, our channel:** one mechanic serves many small units. They install kits and earn from planned repairs instead of emergency calls.
-- **Parts dealers:** referral fees on orders placed through the Parts agent.
-- **Later:** equipment makers and dealers, through service data and maintenance contracts.
+```powershell
+npm test
+npm run check
+# Requires Playwright + Chromium, provided in this environment:
+npm run test:product
+# Checks the translated core workflows:
+node tests/language-browser.cjs
+```
 
-*Prices and mechanic economics are hypotheses we'll test in the field.*
+`tests/product-browser.cjs` starts an isolated database/server on 8771. It exercises actual HTTP commands, raw WAV analysis, AudioWorklet capture with controlled microphone PCM, cross-client history, alerts, approvals, repairs, verification and durable offline replay. Responsive screenshots are saved in ignored `test-results/product-*/`. It never writes to the user's workshop database.
 
-## Roadmap
+`tests/test_product.py` covers persistence, authentication/pairing, replay, live-session isolation, invalid audio, repair timing and bounded history. `tests/test_server.py` exercises the actual FastAPI boundary and local-only processing. JavaScript tests cover on-device signal/domain behavior. The earlier `browser-smoke.cjs` and `frontend-qa.cjs` target the superseded browser-only architecture; the product browser suite is the current integration gate.
 
-| When | Milestone |
-|---|---|
-| 23 Nov 2026 | Shortlist announced |
-| 23–30 Nov | Record machines, run field interviews |
-| 1–7 Dec | Baseline models, Watch and Repair agents on Lyzr, Kannada voice |
-| 8–15 Dec | Pilot in 1–2 units, measure false alarms and warning lead time |
-| 27 Dec 2026 | Grand finale and live demo at Bangalore Palace |
+| Module | Purpose |
+| --- | --- |
+| `backend/api.py` | HTTP API, authentication, upload bounds, server events |
+| `backend/store.py` | SQLite migrations, transactions, bounded snapshots and audio budget |
+| `backend/domain.py` | Machine, pulse, incident, maintenance and device commands |
+| `backend/signals.py` | WAV quality, FFT, normal model and inspection evidence |
+| `backend/lyzr.py` | Lyzr Agent Studio proposals |
+| `backend/local_ai.py` | Shared proposal persistence and optional Ollama fallback |
+| `backend/local_speech.py` | Offline Whisper and eSpeak NG |
+| `public/live.js` | Bounded AudioWorklet streaming and microphone lifecycle |
+| `public/client.js` | API transport, cache and audio outbox |
+| `public/app.js` | Connected UI actions and live-session coordination |
+| `public/product-ui.js` | Listening, pairing and pending-audio views |
+| `mobile_setup.py` | Workshop CA and LAN HTTPS provisioning |
 
-
-## Acknowledgements
-
-Built for [Tech4Bharat](https://hackculture.io/hackathons/tech4bharat-gavs-hackathon), the hackathon of the Global Accelerator Vision Summit 2026, organised by the Karnataka Arya Vysya Mahasabha with RV College of Engineering, JanAI, Lyzr AI and HackCulture.
-
-## License
-
-To be decided, in line with the hackathon's participant IP terms.
+Browser references: [microphone secure contexts](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia), [screen wake locks](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API). Background audio can be suspended even in an installed PWA; unattended continuous sensing needs dedicated hardware or a native foreground service.

@@ -1,0 +1,10 @@
+# Free hosting: local CPU speech, Lyzr inference, optional durable Turso storage.
+fastapi>=0.115,<1
+uvicorn>=0.32,<1
+numpy>=2,<3
+scipy>=1.16,<2
+cryptography>=46,<47
+httpx>=0.28,<1
+libsql==0.1.11
+faster-whisper==1.2.1
+ctranslate2==4.9.2

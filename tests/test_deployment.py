@@ -1,0 +1,52 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from backend.api import create_app
+from test_product import TestClient
+
+
+class DeploymentTests(unittest.TestCase):
+    def setUp(self):
+        self.folder=tempfile.TemporaryDirectory();self.db=Path(self.folder.name)/'hosted.sqlite3'
+        self.env=patch.dict('os.environ',{'MV_ENV':'production','MV_PUBLIC_URL':'https://factory.example','MV_OWNER_PASSWORD':'a-test-owner-password-with-32-characters'})
+        self.env.start();self.app=create_app(self.db,config_path=Path(self.folder.name)/'.env')
+        self.client=TestClient(self.app,base_url='https://factory.example',client=('203.0.113.8',1234))
+    def tearDown(self):self.client.close();self.env.stop();self.folder.cleanup()
+    def login(self):return self.client.post('/api/login',json={'password':'a-test-owner-password-with-32-characters'})
+
+    def test_hosted_workshop_requires_owner_signin_and_rejects_unknown_hosts(self):
+        self.assertEqual(self.client.get('/api/workshop').status_code,401)
+        self.assertEqual(self.client.get('/api/health').status_code,200)
+        other=TestClient(self.app,base_url='https://unrecognized.example',client=('203.0.113.9',1234))
+        self.assertEqual(other.get('/api/health').status_code,403);other.close()
+        loopback=TestClient(self.app,base_url='http://localhost',client=('127.0.0.1',1234))
+        self.assertEqual(loopback.get('/api/workshop').status_code,401);loopback.close()
+
+    def test_owner_signin_sets_secure_session_and_survives_server_restart(self):
+        response=self.login();self.assertEqual(response.status_code,200,response.text)
+        self.assertIn('Secure',response.headers['set-cookie']);self.assertIn('HttpOnly',response.headers['set-cookie'])
+        self.assertEqual(self.client.get('/api/workshop').json()['access']['role'],'owner')
+        other=TestClient(create_app(self.db,config_path=Path(self.folder.name)/'.env'),base_url='https://factory.example',client=('203.0.113.8',1234));other.cookies.update(self.client.cookies)
+        self.assertEqual(other.get('/api/workshop').status_code,200);other.close()
+        with self.app.state.store.connect() as db:stored=' '.join(str(tuple(row)) for row in db.execute('SELECT * FROM devices'))
+        self.assertNotIn('a-test-owner-password',stored);self.assertNotIn(self.client.cookies.get('mv_device'),stored)
+
+    def test_bad_password_and_cross_origin_signin_do_not_authorize(self):
+        self.assertEqual(self.client.post('/api/login',json={'password':'wrong'}).status_code,401)
+        self.assertEqual(self.client.post('/api/login',json={'password':'a-test-owner-password-with-32-characters'},headers={'Origin':'https://other.example'}).status_code,403)
+        self.assertEqual(self.client.get('/api/workshop').status_code,401)
+
+    def test_production_requires_https_and_nontrivial_owner_password(self):
+        for override in [{'MV_PUBLIC_URL':'http://factory.example'},{'MV_OWNER_PASSWORD':'short'}]:
+            with patch.dict('os.environ',override):
+                with self.assertRaises(ValueError):create_app(Path(self.folder.name)/'bad.sqlite3',config_path=Path(self.folder.name)/'.env')
+
+    def test_pairing_and_revocation_work_for_hosted_owner(self):
+        self.assertEqual(self.login().status_code,200)
+        result=self.client.post('/api/commands',json={'id':'pair','kind':'device.pair','payload':{'role':'operator'}});self.assertEqual(result.status_code,200,result.text)
+        phone=TestClient(self.app,base_url='https://factory.example',client=('203.0.113.10',1234))
+        paired=phone.post('/api/pair',json={'code':result.json()['pairing']['code'],'name':'Hosted phone'});self.assertEqual(paired.status_code,200,paired.text)
+        self.assertEqual(phone.get('/api/workshop').json()['access']['role'],'operator')
+        revoked=self.client.post('/api/commands',json={'id':'revoke','kind':'device.revoke','payload':{'id':paired.json()['device']['id']}});self.assertEqual(revoked.status_code,200,revoked.text)
+        self.assertEqual(phone.get('/api/workshop').status_code,401);phone.close()
