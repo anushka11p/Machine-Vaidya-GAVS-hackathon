@@ -3,6 +3,17 @@ import assert from 'node:assert/strict';
 import {t,setLanguage} from '../public/i18n.js';
 import {renderWorkshop} from '../public/ui.js';
 
+test('submission workshops are visibly labelled in every language and ordinary workshops stay clean',()=>{
+  const state={machines:[],incidents:[],recordings:[],events:[],settings:{language:'en',presentation:'submission-demo'}};
+  for(const lang of ['en','hi','kn']){
+    state.settings.language=lang;setLanguage(lang);
+    const html=renderWorkshop(state,{route:'overview',search:'',connected:true});
+    assert.match(html,/submission-demo/);assert(html.includes(t('Demo workshop · Simulated audio')));
+  }
+  delete state.settings.presentation;setLanguage('en');state.settings.language='en';
+  assert.doesNotMatch(renderWorkshop(state,{route:'overview',search:'',connected:true}),/submission-demo/);
+});
+
 test('translated templates preserve supplied values and unknown placeholders',()=>{
   setLanguage('hi');
   assert.equal(t('Take a pulse · {name}',{name:'Fan'}),'आवाज़ की जाँच · Fan');

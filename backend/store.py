@@ -42,12 +42,23 @@ class Store:
                 CREATE TABLE IF NOT EXISTS live_sessions (id TEXT PRIMARY KEY,machine_id TEXT NOT NULL,device_id TEXT NOT NULL,mode TEXT NOT NULL,status TEXT NOT NULL,created_at REAL NOT NULL,last_seen REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS connections (provider TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,body TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS speech_cache (cache_key TEXT PRIMARY KEY,audio_id TEXT NOT NULL REFERENCES audio(id));
+                CREATE TABLE IF NOT EXISTS daily_checks (machine_id TEXT NOT NULL REFERENCES machines(id),mode TEXT NOT NULL,day TEXT NOT NULL,check_id TEXT NOT NULL,PRIMARY KEY(machine_id,mode,day,check_id));
+                CREATE INDEX IF NOT EXISTS daily_check_day ON daily_checks(day);
+                CREATE TRIGGER IF NOT EXISTS record_daily_check AFTER INSERT ON recordings
+                WHEN NEW.kind='monitor' AND date(COALESCE(json_extract(NEW.body,'$.capturedAt'),NEW.created_at),'+330 minutes') IS NOT NULL
+                BEGIN
+                    INSERT OR IGNORE INTO daily_checks VALUES (NEW.machine_id,NEW.mode,date(COALESCE(json_extract(NEW.body,'$.capturedAt'),NEW.created_at),'+330 minutes'),COALESCE(NULLIF(json_extract(NEW.body,'$.sessionId'),''),NEW.id));
+                END;
             ''')
             if 'quality_gap' not in {row['name'] for row in db.execute('PRAGMA table_info(live_sessions)')}:
                 db.execute('ALTER TABLE live_sessions ADD COLUMN quality_gap TEXT')
             db.execute('CREATE TABLE IF NOT EXISTS app_schema (id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL)')
-            db.execute('INSERT INTO app_schema VALUES (1,3) ON CONFLICT(id) DO UPDATE SET version=excluded.version')
-            if not self.remote:db.execute('PRAGMA user_version=3')
+            version=db.execute('SELECT version FROM app_schema WHERE id=1').fetchone()
+            if not version or version[0]<4:
+                # Preserve completed checks when individual audio windows leave the bounded UI snapshot.
+                db.execute("INSERT OR IGNORE INTO daily_checks SELECT machine_id,mode,date(COALESCE(json_extract(body,'$.capturedAt'),created_at),'+330 minutes'),COALESCE(NULLIF(json_extract(body,'$.sessionId'),''),id) FROM recordings WHERE kind='monitor' AND date(COALESCE(json_extract(body,'$.capturedAt'),created_at),'+330 minutes') IS NOT NULL")
+            db.execute('INSERT INTO app_schema VALUES (1,4) ON CONFLICT(id) DO UPDATE SET version=excluded.version')
+            if not self.remote:db.execute('PRAGMA user_version=4')
 
     def connect(self):
         if self.remote:return self.remote.connect()
@@ -78,6 +89,7 @@ class Store:
                 grouped[row['collection']].append(row['body'])
         else:meta=db.execute('SELECT * FROM metadata WHERE id=1').fetchone()
         state={'version':2,'revision':meta['revision'],'settings':json.loads(meta['settings']),'backend':'sqlite'}
+        state['dailyChecks']=[{'machineId':row['machine_id'],'mode':row['mode'],'day':row['day'],'count':row['checks']} for row in db.execute("SELECT machine_id,mode,day,COUNT(*) AS checks FROM daily_checks WHERE day>=date('now','+330 minutes','-60 days') AND day<=date('now','+330 minutes') GROUP BY machine_id,mode,day ORDER BY day,machine_id,mode")]
         for table in TABLES:
             bodies=grouped[table] if self.remote else [row['body'] for row in db.execute(self.rows_query(table,full))]
             state[table]=[json.loads(body) for body in bodies]

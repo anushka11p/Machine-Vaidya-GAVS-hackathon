@@ -1,5 +1,6 @@
 // Workflow copy is kept separate from the navigation and short-label catalog.
 export default [
+['Demo workshop · Simulated audio','डेमो कारखाना · बनाई हुई आवाज़','ಡೆಮೊ ಕಾರ್ಯಾಗಾರ · ಕೃತಕ ಧ್ವನಿ'],
 ['{n} machines','{n} मशीनें','{n} ಯಂತ್ರಗಳು'],
 ['{n} machine','{n} मशीन','{n} ಯಂತ್ರ'],
 ['Search machines, types or locations','मशीन का नाम या जगह खोजें','ಯಂತ್ರದ ಹೆಸರು ಅಥವಾ ಸ್ಥಳ ಹುಡುಕಿ'],

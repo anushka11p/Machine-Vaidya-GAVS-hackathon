@@ -23,6 +23,8 @@ let outbox=[],pendingRevision=0,refreshTimer=null,cacheWarned=false,qualityEpoch
 let liveRecovery=null;
 let liveNeedsRecovery=false;
 let livePhase='monitor';
+// Re-evaluate stale readings even when no new workshop event arrives.
+setInterval(()=>{if(state&&!document.hidden&&!busy&&!saving&&!syncing&&!liveSession&&!liveBusy&&!dialog.open)render();},60000);
 const pendingCommandIds=new Map();
 const formDrafts=new Map();
 const formKey=form=>`${form.dataset.form}/${form.dataset.id||''}`;

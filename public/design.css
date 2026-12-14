@@ -110,3 +110,4 @@
 .floor-foot .btn{margin-left:0;width:100%}}
 .health-notice{background:var(--tint);border-color:#ead6dd}
 .health-notice .notice-icon{color:var(--cherry)}
+.submission-demo{display:flex;align-items:center;gap:10px;margin-bottom:18px;border-style:dashed}

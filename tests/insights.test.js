@@ -82,6 +82,20 @@ test('days before any machine learned normal never extend the streak', () => {
   assert.equal(dailyRound(state, NOW).streak, 0);
 });
 
+test('checks at a different load do not complete the current operating profile', () => {
+  const state=workshop({looms:1});
+  check(state,'loom-0',NOW,'other-load');state.recordings.at(-1).mode='high';
+  assert.equal(checksOnDay(state,state.machines[0],dayKey(NOW)),0);
+  assert.equal(dailyRound(state,NOW).done,0);
+});
+
+test('persisted daily counts remain available after raw windows leave the UI snapshot',()=>{
+  const state=workshop({looms:1});
+  state.dailyChecks=[{machineId:'loom-0',mode:'standard',day:dayKey(NOW),count:2},{machineId:'loom-0',mode:'high',day:dayKey(NOW),count:9}];
+  assert.equal(checksOnDay(state,state.machines[0],dayKey(NOW)),2);
+  assert.equal(dailyRound(state,NOW).remaining,0);
+});
+
 test('recording quality flags problems the owner can fix, not sound changes', () => {
   assert.equal(recordingQuality({features: features(shape())}), 'clear');
   assert.equal(recordingQuality({features: features(shape(), {rms: 0.001})}), 'quiet');

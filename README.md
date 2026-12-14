@@ -4,6 +4,8 @@ Connected acoustic monitoring and owner-managed maintenance for small workshops.
 
 ## Run and connect
 
+For the submission video, use the separate [recording workshop and walkthrough](docs/submission-video.md). `npm run submission` prepares clearly labelled simulated audio and runs its dashboard at http://localhost:51874/. The actual workshop and its recordings remain separate.
+
 - Desktop: **http://localhost:51873/**
 - Android on the same Wi-Fi: **https://192.168.31.88:5443/** (current computer address)
 - On the desktop, open **Phones**, follow its Android certificate guide and generate a pairing code. Enter the code on the phone. Never bypass a certificate warning.
