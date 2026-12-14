@@ -39,6 +39,7 @@ function toast(message) {
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>element.classList.remove('visible'),6500);
 }
 function render() {
+  if(!state)return;
   setLanguage(language());
   const previousConsent=app.querySelector('#live-normal-confirm');
   const consent=previousConsent?.checked?{machine:app.querySelector('#live-machine')?.value,profile:previousConsent.dataset.profile}:null;
@@ -61,7 +62,7 @@ function render() {
   if(nextConsent&&consent?.machine===app.querySelector('#live-machine')?.value&&consent.profile===nextConsent.dataset.profile)nextConsent.checked=true;
   if(state.access?.role==='operator') {
     app.querySelector('.sync-strip')?.insertAdjacentHTML('beforeend','<p class="small muted">Operator access · record audio and observations. An owner approves changes.</p>');
-    const ownerActions=['add-machine','setup-questions','mechanic-checked','approve','defer','repair','agent','agent-team','pair-code','revoke-device','load-demo','demo-pulse','verify-provider','review-alert','resume-alerts'];
+    const ownerActions=['delete-machine','add-machine','setup-questions','mechanic-checked','approve','defer','repair','agent','agent-team','pair-code','revoke-device','load-demo','demo-pulse','verify-provider','review-alert','resume-alerts'];
     for(const button of app.querySelectorAll('[data-action]')) if(ownerActions.includes(button.dataset.action)){button.disabled=true;button.title='Owner access required';}
     for(const form of app.querySelectorAll('form[data-form]')) if(['machine','setup','plan','repair','contact','quote','service','review-alert'].includes(form.dataset.form)) for(const control of form.elements){control.disabled=true;control.title='Owner access required';}
     for(const control of app.querySelectorAll('#operating-mode,#pair-role')){control.disabled=true;control.title='Owner access required';}
@@ -342,6 +343,26 @@ async function stopLive(message='Listening stopped. Saved readings remain in you
 
 async function handleAction(button) {
   const action=button.dataset.action,id=button.dataset.id;
+  if(action==='local-login') {await api.request('/api/local-login',{method:'POST'});location.reload();return;}
+  if(action==='logout') {
+    if((await api.pendingPulses()).length)throw new Error('Send or remove pending recordings before logging out.');
+    if(!confirm(t('Log out of this device?')))return;
+    if(liveSession||liveBusy)await stopLive();
+    await closeDialog();
+    await api.request('/api/logout',{method:'POST'});
+    eventSource?.close();clearTimeout(refreshTimer);state=null;connected=false;
+    formDrafts.clear();pendingCommandIds.clear();
+    await api.clearCachedState();location.reload();return;
+  }
+  if(action==='delete-machine') {
+    const machine=machineById(id);if(!machine)return;
+    if((await api.pendingPulses()).some(p=>p.machineId===id))throw new Error('Send or remove this machine’s pending recordings before deleting it.');
+    if(!confirm(t('Delete {name} and all its recordings and repair history? This cannot be undone.',{name:machine.name})))return;
+    if((liveSession||liveBusy)&&liveSelected===id)await stopLive();
+    await mutate('machine.delete',{id,confirmed:true});
+    if(liveSelected===id)liveSelected='';
+    location.hash='machines';render();toast('Machine deleted.');return;
+  }
   if(action==='verify-provider') {
     const result=await (await api.request('/api/connections/'+encodeURIComponent(button.dataset.provider)+'/verify',{method:'POST',signal:AbortSignal.timeout(180000)})).json();
     await refreshConnection();render();toast(result.status==='verified'?'Local processing check succeeded.':result.message||'Local processing needs attention.');return;
@@ -610,7 +631,7 @@ function scheduleRefresh(force=false) {
   refreshTimer=setTimeout(async()=>{
     if(busy||saving||syncing){scheduleRefresh(force);return;}
     try {await adopt(await api.workshop());if(pendingRevision<=(state?.revision??0))pendingRevision=0;else scheduleRefresh();}
-    catch(error){if(error.status===401){eventSource?.close();if(liveCapture)await stopLive('Device access ended.');app.innerHTML=pairPage();}else{connected=false;render();}}
+    catch(error){if(error.status===401){eventSource?.close();if(liveCapture)await stopLive('Device access ended.');state=null;connected=false;await api.clearCachedState();try{hostedAccess=(await(await api.request('/api/access')).json()).hosted;}catch{}app.innerHTML=pairPage(language(),hostedAccess);localize(app);}else{connected=false;render();}}
   },300);
 }
 // Some hosting proxies interrupt event streams while ordinary requests still work.

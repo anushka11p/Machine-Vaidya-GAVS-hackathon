@@ -50,3 +50,13 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(phone.get('/api/workshop').json()['access']['role'],'operator')
         revoked=self.client.post('/api/commands',json={'id':'revoke','kind':'device.revoke','payload':{'id':paired.json()['device']['id']}});self.assertEqual(revoked.status_code,200,revoked.text)
         self.assertEqual(phone.get('/api/workshop').status_code,401);phone.close()
+
+    def test_logout_revokes_copied_session_and_allows_new_login(self):
+        self.assertEqual(self.login().status_code,200)
+        copied=TestClient(self.app,base_url='https://factory.example',client=('203.0.113.9',1234));copied.cookies.update(self.client.cookies)
+        self.assertEqual(self.client.post('/api/logout').status_code,200)
+        self.assertEqual(self.client.get('/api/workshop').status_code,401)
+        self.assertEqual(copied.get('/api/workshop').status_code,401)
+        self.assertEqual(self.client.post('/api/local-login').status_code,403)
+        self.assertEqual(self.login().status_code,200)
+        self.assertEqual(self.client.get('/api/workshop').status_code,200);copied.close()

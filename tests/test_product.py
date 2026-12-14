@@ -278,4 +278,42 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(len(self.client.get('/api/workshop').json()['recordings']),4)
 
 
+    def test_machine_delete_removes_its_history_and_audio_only(self):
+        machine=self.machine('Delete me');other=self.machine('Keep me')
+        self.calibrate(machine);self.calibrate(other)
+        for _ in range(3):self.pulse(machine,'monitor',1800)
+        self.command('quote.create',{'machineId':machine,'dealer':'Dealer','part':'Bearing','price':100,'stock':1})
+        response=self.command('machine.delete',{'id':machine,'confirmed':True},'delete-once')
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(self.command('machine.delete',{'id':machine,'confirmed':True},'delete-once').status_code,200)
+        state=self.client.get('/api/workshop').json()
+        self.assertEqual([m['id'] for m in state['machines']],[other])
+        for table in ['recordings','incidents','events','quotes','services','dailyChecks']:
+            self.assertFalse(any(row.get('machineId')==machine for row in state[table]),table)
+        with self.app.state.store.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM recordings WHERE machine_id=?',(machine,)).fetchone()[0],0)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM audio').fetchone()[0],3)
+        self.assertEqual(self.pulse(machine).status_code,409)
+
+    def test_delete_requires_owner_confirmation_and_stopped_monitoring(self):
+        machine=self.machine()
+        self.assertEqual(self.command('machine.delete',{'id':machine}).status_code,422)
+        started=self.command('live.start',{'machineId':machine,'mode':'standard','learnNormal':True,'confirmedNormal':True}).json()['session']
+        self.assertEqual(self.command('machine.delete',{'id':machine,'confirmed':True}).status_code,409)
+        pairing=self.command('device.pair',{'role':'operator'}).json()['pairing']
+        phone=TestClient(self.app,base_url='http://localhost',client=('192.168.1.4',1234))
+        phone.post('/api/pair',json={'code':pairing['code'],'name':'Operator'})
+        denied=phone.post('/api/commands',json={'id':'operator-delete','kind':'machine.delete','payload':{'id':machine,'confirmed':True}})
+        self.assertEqual(denied.status_code,403);phone.close()
+        self.command('live.stop',{'id':started['id']})
+        self.assertEqual(self.command('machine.delete',{'id':machine,'confirmed':True}).status_code,200)
+
+    def test_local_logout_stays_signed_out_until_explicit_reentry(self):
+        machine=self.machine()
+        self.assertEqual(self.client.post('/api/logout').status_code,200)
+        self.assertEqual(self.client.get('/api/workshop').status_code,401)
+        self.assertEqual(self.command('machine.observe',{'id':machine,'note':'Blocked after logout'}).status_code,401)
+        self.assertEqual(self.client.post('/api/local-login').status_code,200)
+        self.assertEqual(self.client.get('/api/workshop').status_code,200)
+
 if __name__=='__main__': unittest.main()

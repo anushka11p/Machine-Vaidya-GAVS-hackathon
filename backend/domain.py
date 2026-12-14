@@ -101,6 +101,22 @@ def execute(store,command,actor):
                      'window':text(payload,'window',0,120) or 'After shift; time to be confirmed','demo':False,'createdAt':stamp()}
             if any(key in payload for key in SETUP): machine['setup']=setup_answers(payload)
             state['machines'].append(machine); event(state,machine['id'],'Machine registered','Collect confirmed normal pulse rounds.'); result['machine']=machine
+        elif kind=='machine.delete':
+            machine=find(state,'machines',payload.get('id'));machine_id=machine['id']
+            if payload.get('confirmed') is not True:raise ValueError('Confirm deletion of this machine and its history.')
+            if db.execute("SELECT 1 FROM live_sessions WHERE machine_id=? AND status IN ('listening','calibrating') AND last_seen>?",(machine_id,time.time()-45)).fetchone():raise Conflict('Stop listening on this machine before deleting it.')
+            audio_ids=[row['audio_id'] for row in db.execute("SELECT json_extract(body,'$.audioId') AS audio_id FROM recordings WHERE machine_id=? UNION SELECT json_extract(body,'$.audioId') FROM events WHERE machine_id=?",(machine_id,machine_id)) if row['audio_id']]
+            for table in ['recordings','incidents','events','daily_checks','live_sessions']:
+                db.execute(f'DELETE FROM {table} WHERE machine_id=?',(machine_id,))
+            for table in ['quotes','services']:
+                db.execute(f"DELETE FROM {table} WHERE json_extract(body,'$.machineId')=?",(machine_id,))
+            db.execute('DELETE FROM machines WHERE id=?',(machine_id,))
+            for audio_id in audio_ids:
+                db.execute('DELETE FROM speech_cache WHERE audio_id=?',(audio_id,))
+                db.execute('DELETE FROM audio WHERE id=?',(audio_id,))
+            for table in ['machines','recordings','incidents','events','quotes','services']:
+                state[table]=[row for row in state[table] if (row['id'] if table=='machines' else row.get('machineId'))!=machine_id]
+            event(state,None,'Machine deleted',machine['name']);result['deletedMachineId']=machine_id
         elif kind=='machine.mode':
             machine=find(state,'machines',payload.get('id'))
             if active(state,machine['id']): raise Conflict('Keep the incident load profile until the repair is verified.')

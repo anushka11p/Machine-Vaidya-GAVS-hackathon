@@ -16,6 +16,7 @@ async function storeValue(store,method,...args) {
 }
 export const cacheState=state=>storeValue('cache','put',state,'workshop');
 export const cachedState=()=>storeValue('cache','get','workshop');
+export const clearCachedState=()=>storeValue('cache','delete','workshop');
 export const pendingPulses=async()=>(await storeValue('pulses','getAll')).sort((a,b)=>(a.capturedAt||a.queuedAt||'').localeCompare(b.capturedAt||b.queuedAt||''));
 export async function queuePulse(pulse) {
   const existing=await pendingPulses();
