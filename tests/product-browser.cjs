@@ -76,7 +76,7 @@ let browser,guidedBrowser;
   await page.waitForFunction(()=>document.body.innerText.includes('Plan approved'));
   await page.getByText('Not requested by app',{exact:true}).waitFor();
   await page.evaluate(()=>{window.writeClipboard=navigator.clipboard.writeText.bind(navigator.clipboard);navigator.clipboard.writeText=()=>Promise.reject(new Error('Use manual copy for this isolated test'));});
-  await page.locator('[data-action="copy-plan"]').click();await page.getByRole('heading',{name:'Copy your inspection plan',exact:true}).waitFor();assert((await page.locator('#dialog textarea').inputValue()).includes('Suresh'));await page.getByRole('button',{name:'Close dialog',exact:true}).click();await page.evaluate(()=>{navigator.clipboard.writeText=window.writeClipboard;});
+  await page.locator('.plan-more > summary').click();await page.locator('[data-action="copy-plan"]').click();await page.getByRole('heading',{name:'Copy your inspection plan',exact:true}).waitFor();assert((await page.locator('#dialog textarea').inputValue()).includes('Suresh'));await page.getByRole('button',{name:'Close dialog',exact:true}).click();await page.evaluate(()=>{navigator.clipboard.writeText=window.writeClipboard;});
   await page.locator('[data-action="repair"]').click();await page.locator('[name="notes"]').fill('Loose mounting bolts found and tightened');await page.getByRole('button',{name:'Save repair notes',exact:true}).click();await page.locator('#dialog').waitFor({state:'hidden'});
   await page.goto(base+'/#machine/'+machine.id);await upload('monitor',normal);assert.equal((await state()).incidents[0].status,'resolved');
   // Offline pulse is persisted as a Blob and replayed exactly once after reconnect.

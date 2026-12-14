@@ -111,3 +111,6 @@
 .health-notice{background:var(--tint);border-color:#ead6dd}
 .health-notice .notice-icon{color:var(--cherry)}
 .submission-demo{display:flex;align-items:center;gap:10px;margin-bottom:18px;border-style:dashed}
+.repair-back{display:inline-flex;align-items:center;gap:8px;margin-bottom:18px;min-height:44px}
+.repair-list{display:grid;gap:12px}.repair-row{display:flex;align-items:center;gap:14px;padding:18px;border:1px solid var(--line);border-radius:18px;background:var(--surface)}.repair-row>div{flex:1;min-width:0}.repair-row strong,.repair-row span{display:block}.repair-row span{font-size:14px;color:var(--muted);margin-top:4px}
+.compact-plan .plan-body{display:block}.compact-plan .plan-proposal{border-left:0;border-top:1px solid var(--line)}.compact-plan .plan-top{padding-bottom:12px}.compact-plan .plan-evidence{padding-top:8px}.compact-plan .explanation{margin-top:10px}.compact-plan .plan-proposal summary{font-weight:600}.compact-plan .plan-actions>.btn{width:100%}.plan-more{width:100%}.plan-more summary{font-size:15px;color:var(--muted);min-height:36px}.plan-more .row{align-items:stretch}.plan-more .btn{flex:1}

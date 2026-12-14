@@ -1,5 +1,8 @@
 // Workflow copy is kept separate from the navigation and short-label catalog.
 export default [
+['Confirm the visit with your mechanic.','मैकेनिक से आने का समय तय करें।','ಮೆಕ್ಯಾನಿಕ್ ಭೇಟಿ ಸಮಯ ದೃಢಪಡಿಸಿ.'],
+['All repairs','सभी मरम्मत','ಎಲ್ಲ ದುರಸ್ತಿಗಳು'],
+['More options','और विकल्प','ಇನ್ನಷ್ಟು ಆಯ್ಕೆಗಳು'],
 ['Demo workshop · Simulated audio','डेमो कारखाना · बनाई हुई आवाज़','ಡೆಮೊ ಕಾರ್ಯಾಗಾರ · ಕೃತಕ ಧ್ವನಿ'],
 ['{n} machines','{n} मशीनें','{n} ಯಂತ್ರಗಳು'],
 ['{n} machine','{n} मशीन','{n} ಯಂತ್ರ'],

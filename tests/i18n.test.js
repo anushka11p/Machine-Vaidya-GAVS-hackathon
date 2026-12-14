@@ -27,7 +27,7 @@ test('changing interface language preserves literal owner plan fields',()=>{
   const incident={id:'incident-1',machineId:machine.id,status:'draft',evidence:{mode:'standard',score:4,band:'high'},plan:{window:'Fan',mechanic:'Suresh',parts:'Pump'}};
   const state={machines:[machine],incidents:[incident],recordings:[],events:[],settings:{language:'hi'}};
   setLanguage('hi');
-  const html=renderWorkshop(state,{route:'plans',search:'',connected:true,connection:{ai:{ready:true}}});
+  const html=renderWorkshop(state,{route:'plans/incident-1',search:'',connected:true,connection:{ai:{ready:true}}});
   assert.match(html,/name="window"[^>]*value="Fan"/);
   assert.match(html,/name="parts"[^>]*>Pump<\/textarea>/);
   assert.match(html,/translate="no"[^>]*>Fan<\/a>/);
@@ -37,7 +37,13 @@ test('changing interface language preserves literal owner plan fields',()=>{
 test('saved advice remains readable after approval in another interface language',()=>{
   setLanguage('hi');
   const state={machines:[{id:'m',name:'Fan',type:'Fan',mode:'standard'}],recordings:[],events:[],settings:{language:'hi'},incidents:[{id:'i',machineId:'m',status:'approved',evidence:{mode:'standard',score:4,band:'high'},plan:{window:'Fan',mechanic:'Suresh',parts:'Pump',advisory:'Check mounting before replacing parts.',localAdvice:{language:'en',model:'Lyzr',advisories:{watch:'Check mounting before replacing parts.',planner:'Arrange an inspection.',parts:'Confirm part specifications.',manager:'Owner approval required.'}}}}]};
-  const html=renderWorkshop(state,{route:'plans',search:'',connected:true});
+  const html=renderWorkshop(state,{route:'plans/i',search:'',connected:true});
   assert.match(html,/Check mounting before replacing parts\./);assert.match(html,/English/);assert.doesNotMatch(html,/data-action="agent"/);
   setLanguage('en');
+});
+
+test('selected repairs exclude other machines and the list does not expand every plan',()=>{
+ setLanguage('en');const state={machines:[{id:'m1',name:'Selected pump',type:'Pump',mode:'standard'},{id:'m2',name:'Other loom',type:'Powerloom',mode:'standard'}],recordings:[],events:[],settings:{language:'en'},incidents:[{id:'i1',machineId:'m1',status:'approved',evidence:{mode:'standard'},plan:{window:'After shift',mechanic:'A',parts:'Inspect first'}},{id:'i2',machineId:'m2',status:'detected',evidence:{mode:'standard'}}]};
+ const html=renderWorkshop(state,{route:'plans/i1',search:'',connected:true});assert.match(html,/Selected pump/);assert.doesNotMatch(html,/Other loom/);assert.equal((html.match(/class="plan-card /g)||[]).length,1);assert.doesNotMatch(html,/<details class="plan-proposal" open/);assert.doesNotMatch(html,/plan-lifecycle/);assert.match(html,/data-action="repair"/);
+ const list=renderWorkshop(state,{route:'plans',search:'',connected:true});assert.equal((list.match(/class="repair-row"/g)||[]).length,2);assert.doesNotMatch(list,/class="plan-card /);
 });

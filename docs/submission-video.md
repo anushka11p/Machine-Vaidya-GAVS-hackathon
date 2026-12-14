@@ -16,7 +16,7 @@ python scripts/prepare_submission.py --serve --port 51875
 
 Open the URL printed by the script. Each session has its own folder under `data/submission-demo/`; `normal.wav` and `changed.wav` are the two prepared upload files. The folder also contains `demo.json` with machine IDs. Existing workshop databases are never overwritten. Provider credentials remain in ignored local files and must not appear in the recording.
 
-Use a desktop browser at 100% zoom, ideally a 1920×1080 screen. Close unrelated tabs, notifications, developer tools and provider settings before recording. Keep the app's simulated-audio label visible.
+The ChatGPT browser can stay at 390×844 for a portrait recording. Repairs opens as a compact machine list; select a machine to see only its issue. Longer advice, plan fields and secondary actions are collapsed. For a landscape recording, use a desktop browser at 100% zoom, ideally a 1920×1080 screen. Close unrelated tabs, notifications, developer tools and provider settings before recording. Keep the app's simulated-audio label visible.
 
 ## Suggested 3–4 minute walkthrough
 
