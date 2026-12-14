@@ -1,5 +1,13 @@
 // Owner actions and their feedback, shared by dialogs and asynchronous updates.
 export default [
+['Daily checks start after three normal recordings.','तीन सामान्य रिकॉर्डिंग के बाद रोज़ की जाँच शुरू होगी।','ಮೂರು ಸಾಮಾನ್ಯ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳ ನಂತರ ದೈನಂದಿನ ಪರೀಕ್ಷೆ ಆರಂಭವಾಗುತ್ತದೆ.'],
+['Import history','रिकॉर्ड आयात करें','ದಾಖಲೆ ಆಮದು ಮಾಡಿ'],
+['Workshop archive','कारखाने की रिकॉर्ड फ़ाइल','ಕಾರ್ಯಾಗಾರದ ದಾಖಲೆ ಫೈಲ್'],
+['Add machines and their recordings. Existing history stays unchanged.','मशीनें और उनकी रिकॉर्डिंग जोड़ें। पुराने रिकॉर्ड सुरक्षित रहेंगे।','ಯಂತ್ರಗಳು ಮತ್ತು ರೆಕಾರ್ಡಿಂಗ್ ಸೇರಿಸಿ. ಹಳೆಯ ದಾಖಲೆಗಳು ಉಳಿಯುತ್ತವೆ.'],
+['Choose a workshop archive.','कारखाने की रिकॉर्ड फ़ाइल चुनें।','ಕಾರ್ಯಾಗಾರದ ದಾಖಲೆ ಫೈಲ್ ಆಯ್ಕೆಮಾಡಿ.'],
+['Workshop history imported.','कारखाने के रिकॉर्ड आयात हो गए।','ಕಾರ್ಯಾಗಾರದ ದಾಖಲೆ ಆಮದು ಮಾಡಲಾಗಿದೆ.'],
+['Generated audio','बनाई गई नमूना आवाज़','ರಚಿಸಿದ ಮಾದರಿ ಧ್ವನಿ'],
+
 ['Log out','लॉग आउट','ಲಾಗ್ ಔಟ್'],
 ['Log out of this device?','इस डिवाइस से लॉग आउट करें?','ಈ ಸಾಧನದಿಂದ ಲಾಗ್ ಔಟ್ ಮಾಡುವುದೇ?'],
 ['Open workshop','कारखाना खोलें','ಕಾರ್ಯಾಗಾರ ತೆರೆಯಿರಿ'],

@@ -316,4 +316,38 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/local-login').status_code,200)
         self.assertEqual(self.client.get('/api/workshop').status_code,200)
 
+    def test_archive_merge_preserves_existing_history_audio_and_provenance(self):
+        from scripts.export_workshop import export_archive
+        source=self.machine('Local recording machine');self.calibrate(source)
+        self.pulse(source,'monitor')
+        with self.app.state.store.transaction() as db:
+            state=self.app.state.store.state(db)
+            for row in state['recordings']:row['simulation']=True
+            state['settings']['presentation']='submission-demo';self.app.state.store.save(db,state)
+        archive=Path(self.folder.name)/'transfer.zip';export_archive(self.app.state.store,archive)
+        if hasattr(self,'local_path'):self.local_path=str(Path(self.folder.name)/'destination.sqlite3')
+        destination=create_app(Path(self.folder.name)/'destination.sqlite3',config_path=Path(self.folder.name)/'.env')
+        target=TestClient(destination,base_url='http://localhost',client=('127.0.0.1',1234));target.get('/api/workshop')
+        target.post('/api/commands',json={'id':'keep','kind':'machine.create','payload':{'name':'Existing machine','type':'Fan','mode':'standard'}})
+        response=target.post('/api/workshop/import',content=archive.read_bytes())
+        self.assertEqual(response.status_code,200,response.text);state=response.json()['state']
+        self.assertEqual(len(state['machines']),2);self.assertEqual(len(state['recordings']),4)
+        self.assertTrue(all(r['simulation'] for r in state['recordings']))
+        self.assertNotIn('presentation',state['settings'])
+        self.assertEqual(sum(r['count'] for r in state['dailyChecks']),1)
+        audio_id=state['recordings'][0]['audioId']
+        self.assertEqual(target.get('/api/audio/'+audio_id).content,self.client.get('/api/audio/'+audio_id).content)
+        response=target.post('/api/workshop/import',content=archive.read_bytes())
+        self.assertEqual(response.status_code,200,response.text);self.assertEqual(len(response.json()['state']['machines']),2)
+        target.close()
+
+    def test_archive_requires_owner_and_invalid_archive_does_not_change_history(self):
+        machine=self.machine();before=self.client.get('/api/workshop').json()
+        self.assertEqual(self.client.post('/api/workshop/import',content=b'not-an-archive').status_code,422)
+        self.assertEqual(self.client.get('/api/workshop').json()['revision'],before['revision'])
+        pairing=self.command('device.pair',{'role':'operator'}).json()['pairing']
+        phone=TestClient(self.app,base_url='http://localhost',client=('192.168.1.4',1234))
+        phone.post('/api/pair',json={'code':pairing['code'],'name':'Operator'})
+        self.assertEqual(phone.post('/api/workshop/import',content=b'not-an-archive').status_code,403);phone.close()
+
 if __name__=='__main__': unittest.main()

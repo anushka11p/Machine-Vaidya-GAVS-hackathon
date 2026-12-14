@@ -62,9 +62,9 @@ function render() {
   if(nextConsent&&consent?.machine===app.querySelector('#live-machine')?.value&&consent.profile===nextConsent.dataset.profile)nextConsent.checked=true;
   if(state.access?.role==='operator') {
     app.querySelector('.sync-strip')?.insertAdjacentHTML('beforeend','<p class="small muted">Operator access · record audio and observations. An owner approves changes.</p>');
-    const ownerActions=['delete-machine','add-machine','setup-questions','mechanic-checked','approve','defer','repair','agent','agent-team','pair-code','revoke-device','load-demo','demo-pulse','verify-provider','review-alert','resume-alerts'];
+    const ownerActions=['import-workshop','delete-machine','add-machine','setup-questions','mechanic-checked','approve','defer','repair','agent','agent-team','pair-code','revoke-device','load-demo','demo-pulse','verify-provider','review-alert','resume-alerts'];
     for(const button of app.querySelectorAll('[data-action]')) if(ownerActions.includes(button.dataset.action)){button.disabled=true;button.title='Owner access required';}
-    for(const form of app.querySelectorAll('form[data-form]')) if(['machine','setup','plan','repair','contact','quote','service','review-alert'].includes(form.dataset.form)) for(const control of form.elements){control.disabled=true;control.title='Owner access required';}
+    for(const form of app.querySelectorAll('form[data-form]')) if(['import-workshop','machine','setup','plan','repair','contact','quote','service','review-alert'].includes(form.dataset.form)) for(const control of form.elements){control.disabled=true;control.title='Owner access required';}
     for(const control of app.querySelectorAll('#operating-mode,#pair-role')){control.disabled=true;control.title='Owner access required';}
   }
   if(compactLayout) {
@@ -343,6 +343,9 @@ async function stopLive(message='Listening stopped. Saved readings remain in you
 
 async function handleAction(button) {
   const action=button.dataset.action,id=button.dataset.id;
+  if(action==='import-workshop') {
+    modal('Import history',`<form class="stack" data-form="import-workshop"><p>${t('Add machines and their recordings. Existing history stays unchanged.')}</p><label class="field">${t('Workshop archive')}<input name="archive" type="file" accept=".zip,application/zip" required></label><div class="dialog-actions"><button class="btn" type="button" data-action="close-dialog">${t('Cancel')}</button><button class="btn primary" type="submit">${t('Import history')}</button></div></form>`);return;
+  }
   if(action==='local-login') {await api.request('/api/local-login',{method:'POST'});location.reload();return;}
   if(action==='logout') {
     if((await api.pendingPulses()).length)throw new Error('Send or remove pending recordings before logging out.');
@@ -504,7 +507,11 @@ document.addEventListener('submit',async event=>{
   busy=true;const submit=form.querySelector('[type="submit"]');if(submit) submit.disabled=true;
   const fields=Object.fromEntries(new FormData(form));
   try {
-    if(form.dataset.form==='owner-login') {
+    if(form.dataset.form==='import-workshop') {
+      const file=form.elements.archive.files[0];if(!file)throw new Error('Choose a workshop archive.');
+      const result=await(await api.request('/api/workshop/import',{method:'POST',headers:{'Content-Type':'application/zip'},body:file,signal:AbortSignal.timeout(180000)})).json();
+      await adopt(result.state);await closeDialog();location.hash='overview';render();toast('Workshop history imported.');return;
+    } else if(form.dataset.form==='owner-login') {
       await api.request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:fields.password})});form.reset();location.reload();return;
     } else if(form.dataset.form==='pair') {
       await api.request('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});location.reload();return;

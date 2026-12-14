@@ -47,3 +47,9 @@ test('selected repairs exclude other machines and the list does not expand every
  const html=renderWorkshop(state,{route:'plans/i1',search:'',connected:true});assert.match(html,/Selected pump/);assert.doesNotMatch(html,/Other loom/);assert.equal((html.match(/class="plan-card /g)||[]).length,1);assert.doesNotMatch(html,/<details class="plan-proposal" open/);assert.doesNotMatch(html,/plan-lifecycle/);assert.match(html,/data-action="repair"/);
  const list=renderWorkshop(state,{route:'plans',search:'',connected:true});assert.equal((list.match(/class="repair-row"/g)||[]).length,2);assert.doesNotMatch(list,/class="plan-card /);
 });
+
+test('daily checks stay visible before calibration without showing false completion',()=>{
+ const state={machines:[{id:'m',name:'Fan',type:'Fan',mode:'standard'}],recordings:[],incidents:[],events:[],settings:{language:'en'}};
+ for(const lang of ['en','hi','kn']){setLanguage(lang);state.settings.language=lang;const html=renderWorkshop(state,{route:'overview',search:'',connected:true});assert.match(html,/round-card/);assert(html.includes(t('Daily checks start after three normal recordings.')));assert(!html.includes(t('Every machine checked today')));assert.doesNotMatch(html,/NaN|0\/0/);}
+ setLanguage('en');
+});

@@ -413,6 +413,14 @@ def create_app(db_path=None,config_path=None):
         require(request)
         return JSONResponse({'format':'machine-vaidya-history-v2','exportedAt':stamp(),'includesAudio':False,'state':store.state(full=True)},headers={'Content-Disposition':'attachment; filename="machine-vaidya-history.json"'})
 
+    @app.post('/api/workshop/import')
+    async def import_workshop(request:Request):
+        who=await asyncio.to_thread(require,request)
+        if who['role']!='owner':raise PermissionError('An owner must import workshop history.')
+        raw=await bounded_body(request,30*1024*1024)
+        from .transfer import import_archive
+        return await asyncio.to_thread(import_archive,store,raw,who)
+
     @app.get('/mobile-ca.crt')
     def certificate():
         file=ROOT/'data'/'tls'/'machine-vaidya-ca.crt'
