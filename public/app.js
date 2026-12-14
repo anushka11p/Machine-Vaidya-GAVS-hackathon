@@ -72,7 +72,7 @@ function render() {
     if(detail) {
       const mainColumn=detail.firstElementChild,sidebar=detail.querySelector('aside');
       const controls=[...sidebar.children].filter(panel=>!panel.classList.contains('demo-controls'));
-      const anchor=mainColumn.querySelector('.notice-panel')||mainColumn.firstElementChild;
+      const anchor=mainColumn.querySelector('.evidence')||mainColumn.querySelector('.notice-panel')||mainColumn.firstElementChild;
       anchor.after(...controls);
     }
   }
