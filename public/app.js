@@ -59,9 +59,9 @@ function render() {
   if(nextConsent&&consent?.machine===app.querySelector('#live-machine')?.value&&consent.profile===nextConsent.dataset.profile)nextConsent.checked=true;
   if(state.access?.role==='operator') {
     app.querySelector('.sync-strip')?.insertAdjacentHTML('beforeend','<p class="small muted">Operator access · record audio and observations. An owner approves changes.</p>');
-    const ownerActions=['add-machine','approve','defer','repair','agent','agent-team','pair-code','revoke-device','load-demo','demo-pulse','verify-provider','review-alert','resume-alerts'];
+    const ownerActions=['add-machine','setup-questions','mechanic-checked','approve','defer','repair','agent','agent-team','pair-code','revoke-device','load-demo','demo-pulse','verify-provider','review-alert','resume-alerts'];
     for(const button of app.querySelectorAll('[data-action]')) if(ownerActions.includes(button.dataset.action)){button.disabled=true;button.title='Owner access required';}
-    for(const form of app.querySelectorAll('form[data-form]')) if(['machine','plan','repair','contact','quote','service','review-alert'].includes(form.dataset.form)) for(const control of form.elements){control.disabled=true;control.title='Owner access required';}
+    for(const form of app.querySelectorAll('form[data-form]')) if(['machine','setup','plan','repair','contact','quote','service','review-alert'].includes(form.dataset.form)) for(const control of form.elements){control.disabled=true;control.title='Owner access required';}
     for(const control of app.querySelectorAll('#operating-mode,#pair-role')){control.disabled=true;control.title='Owner access required';}
   }
   if(compactLayout) {
@@ -167,8 +167,19 @@ async function closeDialog() {
   const focus=opener?.element?.isConnected?opener.element:replacement||document.querySelector('#main');
   focus?.focus({preventScroll:true});
 }
+const SETUP_OPTIONS={service:[['recent','Within the last month'],['months','1–6 months ago'],['long','More than 6 months ago'],['unknown',"Don't know"]],secondHand:[['no','No, bought new'],['yes','Yes, second-hand'],['unknown',"Don't know"]],symptoms:[['no','No'],['yes','Yes'],['unknown','Not sure']]};
+const SETUP_LABELS={service:'When was it last serviced?',secondHand:'Was it bought second-hand?',symptoms:'Any odd noise, heat or shaking right now?'};
+function setupFields(answers={}) {
+  return Object.entries(SETUP_OPTIONS).map(([name,options])=>`<label class="field">${t(SETUP_LABELS[name])}<select name="${name}">${options.map(([value,label])=>`<option value="${value}" ${(answers[name]||'unknown')===value?'selected':''}>${t(label)}</option>`).join('')}</select></label>`).join('');
+}
+function openSetupForm(id) {
+  const machine=machineById(id);if(!machine)throw new Error('Choose a machine first.');
+  const answers=machine.setup||{};
+  modal(`${t('Setup health questions')} · ${machine.name}`,`<form class="stack" data-form="setup" data-id="${e(id)}"><fieldset class="setup-questions"><legend>${t('3 quick health questions')}</legend><p class="muted small">${t('If the machine is already faulty when it learns its normal sound, the fault looks normal. These answers tell you when to get a mechanic to confirm first.')}</p>${setupFields(answers)}</fieldset><label class="checkbox"><input type="checkbox" name="mechanicChecked" ${answers.mechanicChecked?'checked':''}>${t('A mechanic inspected this machine at setup and found it OK')}</label><div class="dialog-actions"><button class="btn" type="button" data-action="close-dialog">Cancel</button><button class="btn primary" type="submit">${t('Save answers')}</button></div></form>`);
+}
 function openMachineForm() {
-  modal('Add a machine',`<p class="muted small">Give this machine a name.</p><form class="stack" data-form="machine"><label class="field">Machine name<input name="name" placeholder="e.g. Loom 09" required maxlength="80" autofocus></label><div class="field-row"><label class="field">Machine type<select name="type" aria-label="Machine type">${TYPES.map(type=>`<option value="${e(type)}">${e(type)}</option>`).join('')}</select></label><label class="field">Operating profile<select name="mode" aria-label="Operating profile">${Object.entries(MODES).map(([key,value])=>`<option value="${key}" ${key==='standard'?'selected':''}>${value}</option>`).join('')}</select></label></div><label class="field">Location<input name="location" placeholder="e.g. Weaving shed, row 2" maxlength="80"></label><div class="callout">Use the same position and load.</div><div class="dialog-actions"><button class="btn" type="button" data-action="close-dialog">Cancel</button><button class="btn primary" type="submit">Add machine ${icon('arrow')}</button></div></form>`);
+  const answers={};
+  modal('Add a machine',`<p class="muted small">Give this machine a name.</p><form class="stack" data-form="machine"><label class="field">Machine name<input name="name" placeholder="e.g. Loom 09" required maxlength="80" autofocus></label><div class="field-row"><label class="field">Machine type<select name="type" aria-label="Machine type">${TYPES.map(type=>`<option value="${e(type)}">${e(type)}</option>`).join('')}</select></label><label class="field">Operating profile<select name="mode" aria-label="Operating profile">${Object.entries(MODES).map(([key,value])=>`<option value="${key}" ${key==='standard'?'selected':''}>${value}</option>`).join('')}</select></label></div><label class="field">Location<input name="location" placeholder="e.g. Weaving shed, row 2" maxlength="80"></label><fieldset class="setup-questions"><legend>${t('3 quick health questions')}</legend><p class="muted small">${t('If the machine is already faulty when it learns its normal sound, the fault looks normal. These answers tell you when to get a mechanic to confirm first.')}</p>${setupFields(answers)}</fieldset><div class="callout">Use the same position and load.</div><div class="dialog-actions"><button class="btn" type="button" data-action="close-dialog">Cancel</button><button class="btn primary" type="submit">Add machine ${icon('arrow')}</button></div></form>`);
 }
 function openCapture(id,kind) {
   voiceReport=false;
@@ -361,6 +372,8 @@ async function handleAction(button) {
     dialog.querySelector('#save-pulse').textContent=t('Save voice report');localize(dialog);return;
   }
   if(action==='add-machine') return openMachineForm();
+  if(action==='setup-questions') return openSetupForm(id);
+  if(action==='mechanic-checked') {await mutate('machine.setup',{id,mechanicChecked:true});toast('Saved: a mechanic confirmed this machine at setup.');return;}
   if(action==='choose-machine') return chooseMachine();
   if(action==='machine-view') {machineView=button.dataset.view;render();document.querySelector(`[data-action="machine-view"][data-view="${CSS.escape(machineView)}"]`)?.focus();return;}
   if(action==='clear-filters') {search='';filter='all';render();document.querySelector('#machine-search')?.focus();return;}
@@ -475,6 +488,8 @@ document.addEventListener('submit',async event=>{
     } else if(form.dataset.form==='machine') {
       const result=await mutate('machine.create',fields);
       await closeDialog();location.hash='machine/'+result.machine.id;toast('Machine added to the server. Start with confirmed normal recordings.');
+    } else if(form.dataset.form==='setup') {
+      await mutate('machine.setup',{id:form.dataset.id,service:fields.service,secondHand:fields.secondHand,symptoms:fields.symptoms,mechanicChecked:fields.mechanicChecked==='on'});await closeDialog();toast('Setup answers saved.');
     } else if(form.dataset.form==='observation') {
       await mutate('machine.observe',{id:form.dataset.id,note:fields.note},form);toast('Observation saved to the shared machine timeline.');
     } else if(form.dataset.form==='plan') {

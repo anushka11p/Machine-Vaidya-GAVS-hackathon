@@ -1,7 +1,7 @@
 import { buildBaseline, scoreFeatures, validFeatures } from './signal.js';
 
 export const MODES = {low:'Low load', standard:'Standard load', high:'High load'};
-export const TYPES = ['Powerloom','Flour mill','Pump','Machine shop','Fan','Other'];
+export const TYPES = ['Powerloom','Flour mill','Pump','Machine shop','Fan','Vehicle engine','Other'];
 const stamp=()=>new Date().toISOString();
 const id=()=>crypto.randomUUID();
 const clone=state=>structuredClone(state);

@@ -62,6 +62,21 @@ class ProductTests(unittest.TestCase):
     def calibrate(self,machine):
         for _ in range(3): self.assertEqual(self.pulse(machine).status_code,200)
 
+    def test_setup_answers_are_saved_validated_and_updated_by_the_owner(self):
+        response=self.command('machine.create',{'name':'Cab KA-05','type':'Vehicle engine','mode':'standard','service':'long','secondHand':'yes','symptoms':'no'})
+        self.assertEqual(response.status_code,200,response.text)
+        machine=response.json()['state']['machines'][-1]
+        self.assertEqual(machine['type'],'Vehicle engine')
+        self.assertEqual({k:machine['setup'][k] for k in ['service','secondHand','symptoms','mechanicChecked']},{'service':'long','secondHand':'yes','symptoms':'no','mechanicChecked':False})
+        self.assertEqual(self.command('machine.setup',{'id':machine['id'],'service':'yesterday'}).status_code,422)
+        self.assertEqual(self.command('machine.setup',{'id':machine['id'],'mechanicChecked':'yes'}).status_code,422)
+        updated=self.command('machine.setup',{'id':machine['id'],'mechanicChecked':True}).json()['state']
+        saved=next(m for m in updated['machines'] if m['id']==machine['id'])['setup']
+        self.assertEqual((saved['service'],saved['secondHand'],saved['mechanicChecked']),('long','yes',True))
+        self.assertEqual(updated['events'][-1]['title'],'Mechanic confirmed normal sound')
+        plain=self.command('machine.create',{'name':'Pump B','type':'Pump','mode':'standard'}).json()['state']['machines'][-1]
+        self.assertNotIn('setup',plain)
+
     def test_database_survives_application_restart(self):
         machine=self.machine()
         other=TestClient(create_app(self.db),base_url='http://localhost',client=('127.0.0.1',1235))
