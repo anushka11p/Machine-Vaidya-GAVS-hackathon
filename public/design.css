@@ -57,31 +57,6 @@
 .floor-foot .btn{margin-left:auto;min-height:40px;padding:8px 12px;font-size:14px;gap:6px;white-space:nowrap}
 .floor-foot .btn .icon{width:18px;height:18px}
 
-.check-ring{position:relative;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
-.check-ring svg{display:block;width:38px;height:38px}
-.check-ring.large svg{width:72px;height:72px}
-.check-ring>span{position:absolute;font-size:11px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--ink)}
-.check-ring.large>span{font-size:17px}
-.ring-track{fill:none;stroke:#00000014;stroke-width:4}
-.ring-fill{fill:none;stroke:var(--cherry);stroke-width:4;stroke-linecap:round}
-.check-ring.full .ring-fill{stroke:var(--success)}
-.check-ring.large .ring-track,.check-ring.large .ring-fill{stroke-width:5}
-
-.round-card .round-top{display:flex;align-items:center;gap:16px}
-.round-card h2{font-size:20px}
-.round-card .round-top p{margin:4px 0 0;font-size:15px;color:var(--muted)}
-.streak{display:flex;align-items:baseline;gap:8px;margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
-.streak strong{font-size:34px;line-height:1;color:var(--cherry);font-variant-numeric:tabular-nums}
-.streak span{font-size:15px;color:var(--muted)}
-.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;list-style:none;padding:0;margin:14px 0 0}
-.week li{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;color:var(--muted)}
-.week i{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;border:1px dashed #d9c4cb}
-.week li.complete i{background:var(--cherry);border:0;color:var(--ivory)}
-.week li.complete i .icon{width:15px;height:15px}
-.week li.today span{font-weight:700;color:var(--ink)}
-.week li.today i{border-style:solid;border-color:var(--cherry)}
-.round-note{margin:14px 0 0;font-size:13px;color:var(--muted)}
-
 .health-panel .status{max-width:100%}
 .health-reasons{margin:14px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
 .health-reasons li{position:relative;padding-left:16px;font-size:14px;line-height:1.5;color:var(--muted)}
@@ -110,3 +85,62 @@
 .floor-foot .btn{margin-left:0;width:100%}}
 .health-notice{background:var(--tint);border-color:#ead6dd}
 .health-notice .notice-icon{color:var(--cherry)}
+
+/* Phone placement scene: pseudo-3D machine, phone sliding onto the chalk mark, sound reaching the mic. */
+.placement{margin:0 0 16px;text-align:center}
+.placement svg{display:block;width:100%;max-width:320px;height:auto;margin:0 auto;perspective:600px}
+.placement figcaption{margin-top:6px;font-size:13px;line-height:1.5;color:var(--muted)}
+.pl-floor{fill:#00000008}
+.pl-mark{fill:none;stroke:var(--cherry);stroke-width:1.5;stroke-dasharray:4 3;animation:pl-mark 4s ease-in-out infinite}
+.pl-top{fill:#e9dfe2}.pl-front{fill:#d6c4ca}.pl-side{fill:#c2aab2}
+.pl-motor{fill:#8f6f7a}.pl-motor-core{fill:#5c3d48}
+.pl-waves path{fill:none;stroke:var(--cherry);stroke-width:2;stroke-linecap:round;opacity:0;animation:pl-wave 4s ease-out infinite}
+.pl-waves path:nth-child(2){animation-delay:.2s}.pl-waves path:nth-child(3){animation-delay:.4s}
+.pl-measure{fill:none;stroke:var(--muted);stroke-width:1}
+.pl-label{font-size:11px;fill:var(--muted);font-family:inherit}
+.pl-phone{transform-box:fill-box;transform-origin:50% 100%;animation:pl-place 4s cubic-bezier(.2,.7,.2,1) infinite}
+.pl-body{fill:var(--ink)}.pl-screen{fill:#f3e6e9}.pl-mic{fill:#f3e6e9}
+.pl-stand{fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round}
+@keyframes pl-place{0%{transform:translate(-70px,-26px) rotate(-14deg) scale(.86);opacity:0}12%{opacity:1}42%,100%{transform:translate(0,0) rotate(0) scale(1);opacity:1}}
+@keyframes pl-mark{0%,38%{opacity:.35}48%,100%{opacity:1}}
+@keyframes pl-wave{0%,48%{opacity:0;transform:translateX(0)}60%{opacity:1}92%,100%{opacity:0;transform:translateX(-6px)}}
+
+/* Quality gate result in the recording dialog */
+.record-again{display:flex;gap:12px;align-items:flex-start;margin-top:14px;padding:14px 16px;border-radius:15px;background:var(--warning-bg);border:1px solid #ecd7bc;text-align:left;color:var(--warning)}
+.record-again strong{display:block;color:var(--ink)}
+.record-again p{margin:4px 0 0;font-size:14px;color:var(--ink)}
+
+/* Voice guide */
+.voice-guide h3{font-size:22px;margin:6px 0 12px}
+.guide-progress{display:flex;gap:6px;list-style:none;padding:0;margin:0 0 14px}
+.guide-progress li{flex:1;height:6px;border-radius:3px;background:var(--line)}
+.guide-progress li.done{background:#c89aaa}
+.guide-progress li.current{background:var(--cherry)}
+.guide-count{margin:0;font-size:13px;color:var(--muted)}
+.guide-text{font-size:18px;line-height:1.6}
+
+/* Service reminders */
+.btn.whatsapp{background:#1f7a4d;border-color:#1f7a4d;color:#fff}
+.btn.whatsapp:hover{background:#17633e;border-color:#17633e}
+.due-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.due-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.due-list a{display:block;font-weight:650;color:var(--ink)}
+.due-list span{font-size:14px;color:var(--muted)}
+.due-list li.overdue span,.due-line.overdue{color:var(--cherry);font-weight:600}
+.due-line{margin:0 0 6px;font-size:17px;font-weight:600}
+.due-line.soon{color:var(--warning)}
+
+/* Alarm: covers the screen until the owner stops it */
+.alarm{position:fixed;inset:0;z-index:300;display:flex;align-items:flex-start;justify-content:center;padding:24px;background:#2c0b17a6}
+.alarm-card{display:grid;grid-template-columns:auto 1fr;gap:16px 18px;width:min(640px,100%);margin-top:8vh;padding:24px;border-radius:24px;background:var(--surface);box-shadow:0 24px 90px #31001666;border-top:8px solid var(--cherry);animation:alarm-in .25s ease-out}
+.alarm.warning .alarm-card{border-top-color:var(--warning)}
+.alarm-icon{display:flex;align-items:center;justify-content:center;width:60px;height:60px;border-radius:50%;background:var(--cherry);color:#fff;animation:alarm-pulse 1.2s ease-in-out infinite}
+.alarm.warning .alarm-icon{background:var(--warning);animation:none}
+.alarm-icon .icon{width:30px;height:30px}
+.alarm-copy h2{font-size:24px}
+.alarm-copy p{margin:8px 0 0;font-size:16px}
+.alarm-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px}
+.alarm-actions .alarm-stop{background:var(--cherry);border-color:var(--cherry);color:#fff}
+@keyframes alarm-in{from{transform:translateY(-12px);opacity:0}to{transform:none;opacity:1}}
+@keyframes alarm-pulse{0%,100%{box-shadow:0 0 0 0 #67062666}50%{box-shadow:0 0 0 12px #67062600}}
+@media(max-width:650px){.alarm{padding:12px}.alarm-card{grid-template-columns:1fr;margin-top:4vh;padding:20px}.alarm-actions .btn{width:100%}}

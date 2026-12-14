@@ -3,7 +3,6 @@ import { buildBaseline, THRESHOLD, BAND_LABELS } from './signal.js';
 // Owner-facing checks layered on the per-machine baseline. Every rule here is a heuristic for a
 // prototype: it explains why a learned "normal" deserves a second look, it never diagnoses a fault.
 
-export const DAILY_TARGET = 2;
 // Impulsive sound (knocks, clicks, rattles) raises kurtosis and crest factor well above steady machine hum.
 // shortcut: fixed demo limits; calibrate against field recordings of healthy machines before deployment.
 export const KNOCK_LIMITS = {kurtosis: 6, crestFactor: 8};
@@ -66,50 +65,46 @@ export function setupHealth(state, machine) {
   return {status, signs, risks, siblings, knocks, answered: !!setup};
 }
 
-// One "check" is a single uploaded or recorded pulse, or one live listening session.
-export function checksOnDay(state, machine, day) {
-  const seen = new Set();
-  for (const r of state.recordings) {
-    if (r.machineId !== machine.id || r.kind !== 'monitor' || dayKey(timeOf(r)) !== day) continue;
-    seen.add(r.sessionId || r.id);
-  }
-  return seen.size;
+// Recording quality gate, run before a recording is scored. backend/signals.py quality_gate mirrors it.
+// shortcut: demo limits; calibrate on field recordings before relying on them.
+export const GATE = {minRms: 0.002, maxClipping: 0.001, maxUnsteady: 0.6, minLevelRatio: 0.2};
+
+// How much the loudness swings across the recording: steady machine hum stays low, talking or a door bang jumps.
+export function unsteadiness(features) {
+  const w = (features.waveform || []).filter(Number.isFinite);
+  if (w.length < 8) return 0;
+  const mean = w.reduce((a, b) => a + b, 0) / w.length;
+  if (!mean) return 0;
+  return Math.sqrt(w.reduce((a, b) => a + (b - mean) ** 2, 0) / w.length) / mean;
 }
 
-const readyMachines = state => state.machines.filter(m => !m.demo && normalRows(state, m).length >= 3);
+export const normalLevel = (state, machine) => {
+  const rows = normalRows(state, machine);
+  return rows.length >= 3 ? median(rows.map(r => r.features.rms)) : null;
+};
 
-// Daily round: every learned machine checked DAILY_TARGET times. The streak counts complete days in a row.
-export function dailyRound(state, now = Date.now()) {
-  const machines = readyMachines(state), today = dayKey(now);
-  const done = machines.reduce((sum, m) => sum + Math.min(DAILY_TARGET, checksOnDay(state, m, today)), 0);
-  const target = machines.length * DAILY_TARGET;
-  const learnedDay = m => dayKey(normalRows(state, m).map(timeOf).sort((a, b) => a - b)[2]);
-  // A day counts only once at least one machine had learned normal; machines learned later are not owed checks.
-  const complete = day => {
-    const owed = machines.filter(m => learnedDay(m) <= day);
-    return owed.length > 0 && owed.every(m => checksOnDay(state, m, day) >= DAILY_TARGET);
-  };
-  const days = Array.from({length: 7}, (_, i) => dayKey(now - (6 - i) * 86400000));
-  const week = days.map(day => ({day, complete: complete(day), today: day === today}));
-  let streak = 0;
-  for (let i = complete(today) ? 0 : 1; i < 60; i++) {
-    if (!complete(dayKey(now - i * 86400000))) break;
-    streak++;
-  }
-  return {done, target, remaining: Math.max(0, target - done), streak, week, machines: machines.length};
+// Returns {ok:true} or the reason the owner should record again. Never judges whether the machine sounds different.
+export function qualityGate(features, normalRms = null) {
+  if (features.rms < GATE.minRms) return {ok: false, key: 'quiet', text: 'Too quiet. Move the phone to the marked spot and check that the machine is running.'};
+  if (features.clipping > GATE.maxClipping) return {ok: false, key: 'clipped', text: 'Too loud: the sound is clipping. Move the phone a little farther away.'};
+  if (unsteadiness(features) > GATE.maxUnsteady) return {ok: false, key: 'unsteady', text: 'The sound kept changing (talking, a door, or another machine starting). Record again when it is steady.'};
+  if (normalRms && features.rms < normalRms * GATE.minLevelRatio) return {ok: false, key: 'not-running', text: 'Much quieter than this machine’s normal sound. Is it running? Check, then record again from the marked spot.'};
+  return {ok: true};
 }
 
-// Recording quality the owner can act on: too quiet, clipped or cut short. Spectral change is never a quality fault.
-export function recordingQuality(recording) {
-  const f = recording.features;
-  if (f.clipping > 0.001) return 'clipped';
-  if (f.rms < 0.002) return 'quiet';
-  if (!recording.sessionId && f.duration < 20) return 'short';
-  return 'clear';
+// Service reminders. Sending is one tap through WhatsApp click-to-chat; automatic sending needs the WhatsApp Business API.
+export const SERVICE_INTERVALS = [30, 60, 90, 180];
+export function maintenanceDue(machine, now = Date.now()) {
+  const plan = machine.maintenance;
+  if (!plan?.lastServiceAt || !plan.everyDays) return null;
+  const due = Date.parse(plan.lastServiceAt + 'T00:00:00+05:30') + plan.everyDays * 86400000;
+  const days = Math.ceil((due - now) / 86400000);
+  return {due: new Date(due).toISOString(), days, state: days < 0 ? 'overdue' : days <= 7 ? 'soon' : 'later'};
 }
 
-export function weeklyQuality(state, now = Date.now()) {
-  const recent = state.recordings.filter(r => r.kind === 'monitor' && now - timeOf(r) <= 7 * 86400000 && !state.machines.find(m => m.id === r.machineId)?.demo);
-  const clear = recent.filter(r => recordingQuality(r) === 'clear').length;
-  return {clear, total: recent.length};
+// Indian 10-digit numbers get the 91 country code; anything else is passed through as digits.
+export function whatsappLink(phone, text) {
+  let digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length === 10) digits = '91' + digits;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }

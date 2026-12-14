@@ -7,7 +7,8 @@ import { listen } from './live.js';
 import { requestLocalAdvice } from './agents.js';
 import { livePage,devicesPage,pairPage,outboxPage } from './product-ui.js';
 import { decodeFile, startCapture } from './audio.js';
-import { renderWorkshop, escapeHtml as e, icon } from './ui.js';
+import { renderWorkshop, escapeHtml as e, icon, placementScene } from './ui.js';
+import { qualityGate, normalLevel, whatsappLink, SERVICE_INTERVALS } from './insights.js';
 
 const app=document.querySelector('#app'),dialog=document.querySelector('#dialog');
 let state,connection=null,search='',filter='all',machineView=matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter='all',busy=false,saving=false,capture=null,captured=null,captureMachineId=null,captureUrl=null,stopTimer=null,toastTimer=null,swReady=false,captureGeneration=0,modalOpener=null;
@@ -59,9 +60,9 @@ function render() {
   if(nextConsent&&consent?.machine===app.querySelector('#live-machine')?.value&&consent.profile===nextConsent.dataset.profile)nextConsent.checked=true;
   if(state.access?.role==='operator') {
     app.querySelector('.sync-strip')?.insertAdjacentHTML('beforeend','<p class="small muted">Operator access · record audio and observations. An owner approves changes.</p>');
-    const ownerActions=['add-machine','setup-questions','mechanic-checked','approve','defer','repair','agent','agent-team','pair-code','revoke-device','load-demo','demo-pulse','verify-provider','review-alert','resume-alerts'];
+    const ownerActions=['add-machine','setup-questions','mechanic-checked','maintenance','approve','defer','repair','agent','agent-team','pair-code','revoke-device','load-demo','demo-pulse','verify-provider','review-alert','resume-alerts'];
     for(const button of app.querySelectorAll('[data-action]')) if(ownerActions.includes(button.dataset.action)){button.disabled=true;button.title='Owner access required';}
-    for(const form of app.querySelectorAll('form[data-form]')) if(['machine','setup','plan','repair','contact','quote','service','review-alert'].includes(form.dataset.form)) for(const control of form.elements){control.disabled=true;control.title='Owner access required';}
+    for(const form of app.querySelectorAll('form[data-form]')) if(['machine','setup','maintenance','plan','repair','contact','quote','service','review-alert'].includes(form.dataset.form)) for(const control of form.elements){control.disabled=true;control.title='Owner access required';}
     for(const control of app.querySelectorAll('#operating-mode,#pair-role')){control.disabled=true;control.title='Owner access required';}
   }
   if(compactLayout) {
@@ -107,7 +108,7 @@ async function adopt(next,submittedForm=null) {
   state={...next,access:next.access||state?.access};connected=true;
   try {await api.cacheState(next);}catch {if(!cacheWarned){cacheWarned=true;toast('Saved to the server. This browser could not update its offline cache; free browser storage before relying on offline recording.');}}
   if(submittedForm) formDrafts.delete(formKey(submittedForm));
-  render();
+  render();checkAlarms();
 }
 async function mutate(kind,payload={},submittedForm=null) {
   saving=true;
@@ -177,6 +178,104 @@ function openSetupForm(id) {
   const answers=machine.setup||{};
   modal(`${t('Setup health questions')} · ${machine.name}`,`<form class="stack" data-form="setup" data-id="${e(id)}"><fieldset class="setup-questions"><legend>${t('3 quick health questions')}</legend><p class="muted small">${t('If the machine is already faulty when it learns its normal sound, the fault looks normal. These answers tell you when to get a mechanic to confirm first.')}</p>${setupFields(answers)}</fieldset><label class="checkbox"><input type="checkbox" name="mechanicChecked" ${answers.mechanicChecked?'checked':''}>${t('A mechanic inspected this machine at setup and found it OK')}</label><div class="dialog-actions"><button class="btn" type="button" data-action="close-dialog">Cancel</button><button class="btn primary" type="submit">${t('Save answers')}</button></div></form>`);
 }
+// ---- Voice guide: spoken setup steps in the interface language -------------------------------------------
+const GUIDE_STEPS=[
+  {title:'Welcome',text:'Welcome to Machine Vaidya. I will guide you through setup in five short steps. Tap Next when you are ready.'},
+  {title:'Add your machine',text:'Tap Add machine. Type its name, choose its type, and answer three quick health questions.'},
+  {title:'Place the phone',text:'Put the phone on a steady stand, about thirty centimetres from the motor, with the bottom microphone towards the machine. Mark the spot with chalk and use the same spot every time.',scene:true},
+  {title:'Learn its normal sound',text:'When the machine is running normally, record three times for thirty seconds each. If a recording is not clear, the app will ask you to record again.'},
+  {title:'Check every day',text:'Record a check twice a day. If the sound changes, an alarm rings and the app shows what changed. You decide whether to stop the machine.'},
+];
+const SPEECH_LANG={en:'en-IN',hi:'hi-IN',kn:'kn-IN'};
+let guideStep=0;
+function speakGuide() {
+  if(!('speechSynthesis' in window)) return false;
+  const lang=language(),code=SPEECH_LANG[lang]||'en-IN',voices=speechSynthesis.getVoices();
+  const voice=voices.find(v=>v.lang.replace('_','-').toLowerCase()===code.toLowerCase())||voices.find(v=>v.lang.toLowerCase().startsWith(lang));
+  const utterance=new SpeechSynthesisUtterance(t(GUIDE_STEPS[guideStep].text));
+  utterance.lang=voice?.lang||code;if(voice)utterance.voice=voice;utterance.rate=.92;
+  speechSynthesis.cancel();speechSynthesis.speak(utterance);
+  return !!voice||lang==='en';
+}
+function openVoiceGuide(step=0) {
+  guideStep=Math.max(0,Math.min(GUIDE_STEPS.length-1,step));
+  const current=GUIDE_STEPS[guideStep],last=guideStep===GUIDE_STEPS.length-1;
+  modal(t('Voice guide'),`<div class="voice-guide"><ol class="guide-progress" aria-label="${t('Setup steps')}">${GUIDE_STEPS.map((_,i)=>`<li class="${i<guideStep?'done':i===guideStep?'current':''}"></li>`).join('')}</ol>
+    <p class="guide-count">${e(t('Step {n} of {total}',{n:guideStep+1,total:GUIDE_STEPS.length}))}</p><h3>${t(current.title)}</h3>${current.scene?placementScene():''}<p class="guide-text">${t(current.text)}</p>
+    <p class="small muted" id="guide-voice-note" hidden>${t('No voice for this language on this phone. Read the steps here, or install a Hindi or Kannada voice in the phone settings.')}</p>
+    <div class="dialog-actions"><button class="btn" data-action="guide-back" ${guideStep?'':'disabled'}>${icon('back')}${t('Back')}</button><button class="btn" data-action="guide-repeat">${icon('sound')}${t('Repeat')}</button>${last?`<button class="btn primary" data-action="guide-finish">${t('Start: add machine')}</button>`:`<button class="btn primary" data-action="guide-next">${t('Next')} ${icon('arrow')}</button>`}</div></div>`);
+  const spoken=speakGuide();
+  if(!spoken) dialog.querySelector('#guide-voice-note').hidden=false;
+}
+
+// ---- Service reminders via WhatsApp click-to-chat ---------------------------------------------------------
+function openMaintenanceForm(id) {
+  const machine=machineById(id);if(!machine)throw new Error('Choose a machine first.');
+  const plan=machine.maintenance||{},today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date());
+  const mechanic=state.contacts?.find(c=>c.type==='mechanic'&&c.phone);
+  modal(`${t('Service reminder')} · ${machine.name}`,`<form class="stack" data-form="maintenance" data-id="${e(id)}"><p class="muted small">${t('We remind you on WhatsApp before the next service is due. You tap Send; nothing is sent without you.')}</p>
+    <label class="field">${t('Service every')}<select name="everyDays">${SERVICE_INTERVALS.map(days=>`<option value="${days}" ${(plan.everyDays||60)===days?'selected':''}>${e(t('{n} days',{n:days}))}</option>`).join('')}</select></label>
+    <label class="field">${t('Last serviced on')}<input type="date" name="lastServiceAt" required max="${today}" value="${e(plan.lastServiceAt||today)}"></label>
+    <label class="field">${t('WhatsApp number for reminders')}<input name="phone" inputmode="tel" maxlength="20" placeholder="98450 12345" value="${e(plan.phone||mechanic?.phone||'')}"></label>
+    <div class="dialog-actions"><button class="btn" type="button" data-action="close-dialog">Cancel</button><button class="btn primary" type="submit">${t('Save reminder')}</button></div></form>`);
+}
+
+// ---- Alarm: rings when a machine starts sounding different ------------------------------------------------
+// A full alarm for a confirmed change (three checks in a row); a short warning for a single changed check.
+const ALARM_KEY='mv-alarms-acknowledged';
+let alarmKey=null,alarmContext=null,alarmLoop=null,alarmStopAt=0;
+const acknowledgedAlarms=()=>{try{return new Set(JSON.parse(localStorage.getItem(ALARM_KEY)||'[]'));}catch{return new Set();}};
+function acknowledgeAlarm(key) {
+  const keys=acknowledgedAlarms();keys.add(key);
+  try{localStorage.setItem(ALARM_KEY,JSON.stringify([...keys].slice(-300)));}catch{}
+}
+function alarmSound(level) {
+  try {
+    alarmContext=alarmContext||new AudioContext();
+    if(alarmContext.state==='suspended') alarmContext.resume().catch(()=>{});
+    const beep=(at,frequency)=>{const osc=alarmContext.createOscillator(),gain=alarmContext.createGain();osc.type='square';osc.frequency.value=frequency;gain.gain.setValueAtTime(.0001,at);gain.gain.exponentialRampToValueAtTime(.18,at+.02);gain.gain.exponentialRampToValueAtTime(.0001,at+.32);osc.connect(gain).connect(alarmContext.destination);osc.start(at);osc.stop(at+.34);};
+    const ring=()=>{const now=alarmContext.currentTime;beep(now,880);beep(now+.4,660);if(level==='alarm'&&Date.now()<alarmStopAt)return;clearInterval(alarmLoop);alarmLoop=null;};
+    clearInterval(alarmLoop);alarmStopAt=Date.now()+60000;ring();
+    if(level==='alarm') alarmLoop=setInterval(ring,1200);
+  } catch {}
+  // Browsers allow vibration only after the person has tapped the page once.
+  try{if(navigator.userActivation?.hasBeenActive)navigator.vibrate?.(level==='alarm'?[500,250,500,250,500]:[200,100,200]);}catch{}
+}
+function stopAlarm() {
+  clearInterval(alarmLoop);alarmLoop=null;
+  try{if(navigator.userActivation?.hasBeenActive)navigator.vibrate?.(0);}catch{}
+  document.querySelector('#alarm')?.remove();document.title=document.title.replace(/^\(\S+\) /,'');
+  if(alarmKey) acknowledgeAlarm(alarmKey);alarmKey=null;
+}
+function checkAlarms() {
+  if(!state||alarmKey) return;
+  const acknowledged=acknowledgedAlarms(),real=m=>m&&!m.demo;
+  const incident=state.incidents.find(i=>i.status==='detected'&&real(machineById(i.machineId))&&!acknowledged.has('incident:'+i.id));
+  if(incident) return raiseAlarm('alarm','incident:'+incident.id,machineById(incident.machineId),incident);
+  const recent=Date.now()-6*3600000;
+  for(const machine of state.machines.filter(real)) {
+    const last=state.recordings.filter(r=>r.machineId===machine.id&&r.kind==='monitor'&&r.result).at(-1);
+    if(last?.result.abnormal&&!last.sessionId&&!activeIncident(state,machine.id)&&Date.parse(last.capturedAt||last.createdAt)>recent&&!acknowledged.has('check:'+last.id))
+      return raiseAlarm('warning','check:'+last.id,machine,null,last);
+  }
+}
+function raiseAlarm(level,key,machine,incident,recording=null) {
+  alarmKey=key;
+  const band=t(incident?.evidence?.band||recording?.result?.band||'');
+  const message=t('Machine Vaidya alert: {machine} ({place}) sounds different from its normal sound, mostly in {band}. Please inspect it. This does not confirm a specific fault.',{machine:machine.name,place:machine.location||t(machine.type),band});
+  const mechanic=state.contacts?.find(c=>c.type==='mechanic'&&c.phone),phone=mechanic?.phone||machine.maintenance?.phone;
+  const title=level==='alarm'?t('{machine} is sounding different',{machine:machine.name}):t('{machine} sounded different just now',{machine:machine.name});
+  const body=level==='alarm'?t('Three checks in a row changed at the same load. Look at what changed, then decide whether to stop the machine.'):t('One check changed. Record again now to see if it stays.');
+  document.body.insertAdjacentHTML('beforeend',`<div id="alarm" class="alarm ${level}" role="alertdialog" aria-labelledby="alarm-title" aria-describedby="alarm-body"><div class="alarm-card"><span class="alarm-icon">${icon('alert')}</span><div class="alarm-copy"><h2 id="alarm-title" translate="no">${e(title)}</h2><p id="alarm-body">${e(body)}</p></div>
+    <div class="alarm-actions"><button class="btn alarm-stop" data-alarm="stop">${icon('close')}${t('Stop alarm')}</button><a class="btn" data-alarm="open" href="${incident?'#plans/'+incident.id:'#machine/'+machine.id}">${t(incident?'See what changed':'Check again now')} ${icon('arrow')}</a><a class="btn whatsapp" data-alarm="whatsapp" href="${e(whatsappLink(phone,message))}" target="_blank" rel="noopener noreferrer">${icon('send')}${t(mechanic?'WhatsApp the mechanic':'Share on WhatsApp')}</a></div></div></div>`);
+  document.querySelector('#alarm').addEventListener('click',event=>{const action=event.target.closest('[data-alarm]')?.dataset.alarm;if(action==='stop'||action==='open')stopAlarm();});
+  document.title=`(${t('Alert')}) `+document.title;
+  alarmSound(level);
+  // Browsers only play sound after a tap; the first tap anywhere starts the alarm sound if it was blocked.
+  if(alarmContext?.state==='suspended') document.addEventListener('pointerdown',()=>{if(alarmKey)alarmSound(level);},{once:true});
+  try{if('Notification' in window&&Notification.permission==='granted'&&document.hidden)new Notification(title,{body,tag:key});}catch{}
+  document.querySelector('#alarm .alarm-stop').focus();
+}
 function openMachineForm() {
   const answers={};
   modal('Add a machine',`<p class="muted small">Give this machine a name.</p><form class="stack" data-form="machine"><label class="field">Machine name<input name="name" placeholder="e.g. Loom 09" required maxlength="80" autofocus></label><div class="field-row"><label class="field">Machine type<select name="type" aria-label="Machine type">${TYPES.map(type=>`<option value="${e(type)}">${e(type)}</option>`).join('')}</select></label><label class="field">Operating profile<select name="mode" aria-label="Operating profile">${Object.entries(MODES).map(([key,value])=>`<option value="${key}" ${key==='standard'?'selected':''}>${value}</option>`).join('')}</select></label></div><label class="field">Location<input name="location" placeholder="e.g. Weaving shed, row 2" maxlength="80"></label><fieldset class="setup-questions"><legend>${t('3 quick health questions')}</legend><p class="muted small">${t('If the machine is already faulty when it learns its normal sound, the fault looks normal. These answers tell you when to get a mechanic to confirm first.')}</p>${setupFields(answers)}</fieldset><div class="callout">Use the same position and load.</div><div class="dialog-actions"><button class="btn" type="button" data-action="close-dialog">Cancel</button><button class="btn primary" type="submit">Add machine ${icon('arrow')}</button></div></form>`);
@@ -186,7 +285,7 @@ function openCapture(id,kind) {
   const machine=machineById(id);if(!machine) throw new Error('Choose a machine first.');
   captureGeneration++;captureMachineId=id;captured=null;
   const baseline=baselineFor(state,machine),incident=activeIncident(state,id),selected=incident?'monitor':kind==='baseline'||!baseline?'baseline':'monitor';
-  modal(`Take a pulse · ${machine.name}`,`<p class="muted small">${t(MODES[machine.mode])} · ${t('Use the same position and load. Record for 30 seconds.')}</p><div class="capture-choice" hidden role="group" aria-label="Pulse purpose"><label><input type="radio" name="capture-kind" value="monitor" ${selected==='monitor'?'checked':''} ${!baseline?'disabled':''}>Monitoring check</label><label><input type="radio" name="capture-kind" value="baseline" ${selected==='baseline'?'checked':''} ${incident?'disabled':''}>Learn normal</label></div><p id="capture-purpose" class="small muted"></p><div class="recording-area"><div class="mic-circle" id="mic-circle">${icon('mic')}</div><div class="timer" id="capture-timer">00:00</div><p class="small muted" id="capture-status" aria-live="polite">Your audio is analyzed on this device.</p><meter class="meter" id="capture-meter" min="0" max="1" value="0" aria-label="${t('Live microphone level')}"></meter><button class="btn primary" data-action="start-recording" id="record-button">${icon('mic')}Start recording</button><div id="capture-preview"></div></div><div class="divider">OR USE AN EXISTING RECORDING</div><label class="file-upload">${icon('upload')}<span>Upload audio<input id="audio-upload" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac" aria-label="Upload audio recording"></span></label><label class="checkbox" id="normal-confirm-label"><input type="checkbox" id="normal-confirm">I confirm this machine is operating normally. Add only confirmed normal recordings to its baseline.</label><div class="callout">A sound change does not confirm a fault.</div><div class="dialog-actions"><button class="btn" data-action="close-dialog">Cancel</button><button class="btn primary" id="save-pulse" data-action="save-pulse" disabled>Analyze & save ${icon('arrow')}</button></div>`);
+  modal(`Take a pulse · ${machine.name}`,`<p class="muted small">${t(MODES[machine.mode])} · ${t('Use the same position and load. Record for 30 seconds.')}</p><div class="capture-choice" hidden role="group" aria-label="Pulse purpose"><label><input type="radio" name="capture-kind" value="monitor" ${selected==='monitor'?'checked':''} ${!baseline?'disabled':''}>Monitoring check</label><label><input type="radio" name="capture-kind" value="baseline" ${selected==='baseline'?'checked':''} ${incident?'disabled':''}>Learn normal</label></div><p id="capture-purpose" class="small muted"></p><div class="recording-area">${placementScene()}<div class="mic-circle" id="mic-circle">${icon('mic')}</div><div class="timer" id="capture-timer">00:00</div><p class="small muted" id="capture-status" aria-live="polite">Your audio is analyzed on this device.</p><meter class="meter" id="capture-meter" min="0" max="1" value="0" aria-label="${t('Live microphone level')}"></meter><button class="btn primary" data-action="start-recording" id="record-button">${icon('mic')}Start recording</button><div id="capture-preview"></div></div><div class="divider">OR USE AN EXISTING RECORDING</div><label class="file-upload">${icon('upload')}<span>Upload audio<input id="audio-upload" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac" aria-label="Upload audio recording"></span></label><label class="checkbox" id="normal-confirm-label"><input type="checkbox" id="normal-confirm">I confirm this machine is operating normally. Add only confirmed normal recordings to its baseline.</label><div class="callout">A sound change does not confirm a fault.</div><div class="dialog-actions"><button class="btn" data-action="close-dialog">Cancel</button><button class="btn primary" id="save-pulse" data-action="save-pulse" disabled>Analyze & save ${icon('arrow')}</button></div>`);
   updateCapturePurpose();
   if(incident?.status==='awaiting_verification') dialog.querySelector('#normal-confirm-label').insertAdjacentHTML('afterend','<label class="checkbox"><input type="checkbox" id="verification-confirm">I confirm this follow-up audio was recorded after the repair, at the same load and marked position.</label>');
   localize(dialog);
@@ -206,7 +305,16 @@ function capturePreview(data,source) {
   if(captureUrl) URL.revokeObjectURL(captureUrl);
   captureUrl=URL.createObjectURL(data.blob);
   document.querySelector('#capture-preview').innerHTML=`<audio controls class="audio-preview" src="${captureUrl}"></audio><p class="small muted">${e(t('{seconds} seconds · Ready to save',{seconds:features.duration.toFixed(1),frequency:features.dominantHz}))}</p>`;
-  document.querySelector('#save-pulse').disabled=false;
+  const kind=dialog.querySelector('input[name="capture-kind"]:checked')?.value,machine=machineById(captureMachineId);
+  const gate=voiceReport?{ok:true}:qualityGate(features,kind==='monitor'&&machine?normalLevel(state,machine):null);
+  document.querySelector('#save-pulse').disabled=!gate.ok;
+  if(!gate.ok) {
+    const line=document.querySelector('#capture-preview p');if(line)line.textContent=t('{seconds} seconds · Not saved',{seconds:features.duration.toFixed(1)});
+    document.querySelector('#capture-preview').insertAdjacentHTML('beforeend',`<div class="record-again" role="alert">${icon('refresh')}<div><strong>${t('Record again')}</strong><p>${e(t(gate.text))}</p></div></div>`);
+    const again=document.querySelector('#record-button');if(again)again.innerHTML=`${icon('mic')}${t('Record again')}`;
+    document.querySelector('#capture-status').textContent=t('This recording is not clear enough to compare. Nothing was saved.');
+    return;
+  }
   document.querySelector('#capture-status').textContent=t('Recording ready. Replay it or save this pulse.');
 }
 async function finishRecording() {
@@ -372,6 +480,12 @@ async function handleAction(button) {
     dialog.querySelector('#save-pulse').textContent=t('Save voice report');localize(dialog);return;
   }
   if(action==='add-machine') return openMachineForm();
+  if(action==='voice-guide') return openVoiceGuide(0);
+  if(action==='guide-next') return openVoiceGuide(guideStep+1);
+  if(action==='guide-back') return openVoiceGuide(guideStep-1);
+  if(action==='guide-repeat') {if(!speakGuide())dialog.querySelector('#guide-voice-note').hidden=false;return;}
+  if(action==='guide-finish') {try{speechSynthesis.cancel();}catch{}return openMachineForm();}
+  if(action==='maintenance') return openMaintenanceForm(id);
   if(action==='setup-questions') return openSetupForm(id);
   if(action==='mechanic-checked') {await mutate('machine.setup',{id,mechanicChecked:true});toast('Saved: a mechanic confirmed this machine at setup.');return;}
   if(action==='choose-machine') return chooseMachine();
@@ -488,6 +602,8 @@ document.addEventListener('submit',async event=>{
     } else if(form.dataset.form==='machine') {
       const result=await mutate('machine.create',fields);
       await closeDialog();location.hash='machine/'+result.machine.id;toast('Machine added to the server. Start with confirmed normal recordings.');
+    } else if(form.dataset.form==='maintenance') {
+      await mutate('machine.maintenance',{id:form.dataset.id,everyDays:Number(fields.everyDays),lastServiceAt:fields.lastServiceAt,phone:fields.phone.trim()});await closeDialog();toast('Service reminder saved.');
     } else if(form.dataset.form==='setup') {
       await mutate('machine.setup',{id:form.dataset.id,service:fields.service,secondHand:fields.secondHand,symptoms:fields.symptoms,mechanicChecked:fields.mechanicChecked==='on'});await closeDialog();toast('Setup answers saved.');
     } else if(form.dataset.form==='observation') {
