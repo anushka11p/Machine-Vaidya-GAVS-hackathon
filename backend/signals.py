@@ -36,6 +36,26 @@ def analyze_wav(raw):
             'waveform':waveform,'crestFactor':peak/rms,'kurtosis':float(np.mean(centered**4)/rms**4),'sampleRate':rate}
 
 
+# Recording quality gate, run before scoring. public/insights.js qualityGate mirrors it.
+# shortcut: demo limits; calibrate on field recordings before relying on them.
+GATE={'min_rms':.002,'max_clipping':.001,'max_unsteady':.6,'min_level_ratio':.2}
+
+
+def unsteadiness(features):
+    levels=np.array([v for v in features.get('waveform',[]) if np.isfinite(v)])
+    if len(levels)<8 or not levels.mean(): return 0.0
+    return float(levels.std()/levels.mean())
+
+
+def quality_gate(features,normal_rms=None):
+    """Return None for a usable recording, or why the owner should record again. Never judges machine health."""
+    if features['rms']<GATE['min_rms']: return 'Too quiet. Move the phone to the marked spot and check that the machine is running.'
+    if features['clipping']>GATE['max_clipping']: return 'Too loud: the sound is clipping. Move the phone a little farther away.'
+    if unsteadiness(features)>GATE['max_unsteady']: return 'The sound kept changing (talking, a door, or another machine starting). Record again when it is steady.'
+    if normal_rms and features['rms']<normal_rms*GATE['min_level_ratio']: return 'Much quieter than this machine’s normal sound. Is it running? Check, then record again from the marked spot.'
+    return None
+
+
 def baseline(rows):
     vectors=np.array([row['features']['vector'] for row in rows])
     if len(vectors)<3: return None

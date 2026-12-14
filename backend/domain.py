@@ -2,10 +2,10 @@ import json
 import math
 import secrets
 import time
-from datetime import datetime,timezone
+from datetime import datetime,timezone,timedelta
 from uuid import uuid4
 
-from .signals import baseline,score,diagnosis
+from .signals import baseline,score,diagnosis,quality_gate
 from .store import Conflict,fingerprint
 from .cases import FAULTS,REVIEW_REASONS,alert_pause_active,signature,related_repairs
 
@@ -58,6 +58,11 @@ def add_pulse(state,machine_id,features,kind,mode,source,audio_id,session_id=Non
     incident=active(state,machine_id); normals=normal_rows(state,machine_id,mode); normal=baseline(normals)
     if kind=='baseline' and incident: raise Conflict('Resolve the incident before changing normal calibration.')
     if kind=='monitor' and not normal: raise Conflict('Collect three operator-confirmed normal sessions for this machine and load first.')
+    # Single recordings pass the quality gate before scoring; live windows already report gaps through their session.
+    if not session_id:
+        normal_rms=float(sorted(r['features']['rms'] for r in normals)[len(normals)//2]) if kind=='monitor' and normals else None
+        problem=quality_gate(features,normal_rms)
+        if problem: raise ValueError('Record again: '+problem)
     recording={'id':uid(),'machineId':machine_id,'mode':mode,'kind':kind,'source':source,'audioId':audio_id,'features':features,'createdAt':stamp(),
                'result':score(features,normal) if kind=='monitor' else None,'analysisSource':'server','sessionId':session_id,'deviceId':device_id,'capturedAt':captured_at or stamp(),'qualityEpoch':quality_epoch}
     state['recordings'].append(recording)
@@ -112,6 +117,19 @@ def execute(store,command,actor):
             machine['setup']=setup_answers(payload,previous)
             if machine['setup']['mechanicChecked'] and not (previous or {}).get('mechanicChecked'):event(state,machine['id'],'Mechanic confirmed normal sound','The owner recorded that a mechanic inspected the machine at setup.')
             else:event(state,machine['id'],'Setup answers updated','Health questions saved for this machine.')
+        elif kind=='machine.maintenance':
+            machine=find(state,'machines',payload.get('id'))
+            every=payload.get('everyDays')
+            if every not in [30,60,90,180]: raise ValueError('Choose a service interval of 30, 60, 90 or 180 days.')
+            last=payload.get('lastServiceAt')
+            try: last_day=datetime.strptime(last,'%Y-%m-%d').date() if isinstance(last,str) else None
+            except ValueError: last_day=None
+            today=datetime.now(timezone(timedelta(hours=5,minutes=30))).date()
+            if not last_day or last_day>today or (today-last_day).days>5*365: raise ValueError('Enter the last service date (not in the future).')
+            phone=text(payload,'phone',0,20)
+            if phone and not all(c.isdigit() or c in '+ -' for c in phone): raise ValueError('Enter the WhatsApp number using digits only.')
+            machine['maintenance']={'everyDays':every,'lastServiceAt':last,'phone':phone,'updatedAt':stamp()}
+            event(state,machine['id'],'Service reminder set',f'Every {every} days from {last}.')
         elif kind=='settings.language':
             if payload.get('language') not in ['en','hi','kn']: raise ValueError('Choose English, Hindi or Kannada.')
             state['settings']['language']=payload['language']

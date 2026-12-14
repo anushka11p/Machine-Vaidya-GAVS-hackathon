@@ -77,6 +77,33 @@ class ProductTests(unittest.TestCase):
         plain=self.command('machine.create',{'name':'Pump B','type':'Pump','mode':'standard'}).json()['state']['machines'][-1]
         self.assertNotIn('setup',plain)
 
+    def test_service_reminder_is_validated_and_saved(self):
+        machine=self.machine('Loom 09')
+        self.assertEqual(self.command('machine.maintenance',{'id':machine,'everyDays':45,'lastServiceAt':'2026-11-01'}).status_code,422)
+        self.assertEqual(self.command('machine.maintenance',{'id':machine,'everyDays':30,'lastServiceAt':'2999-01-01'}).status_code,422)
+        self.assertEqual(self.command('machine.maintenance',{'id':machine,'everyDays':30,'lastServiceAt':'2026-11-01','phone':'call me'}).status_code,422)
+        state=self.command('machine.maintenance',{'id':machine,'everyDays':60,'lastServiceAt':'2026-11-01','phone':'+91 98450 12345'}).json()['state']
+        plan=next(m for m in state['machines'] if m['id']==machine)['maintenance']
+        self.assertEqual((plan['everyDays'],plan['lastServiceAt'],plan['phone']),(60,'2026-11-01','+91 98450 12345'))
+        self.assertEqual(state['events'][-1]['title'],'Service reminder set')
+
+    def test_quality_gate_rejects_unclear_checks_before_scoring(self):
+        machine=self.machine('Loom 10')
+        for _ in range(3): self.assertEqual(self.pulse(machine).status_code,200)
+        quiet=self.client.post(f'/api/machines/{machine}/pulses',content=audio(220,amplitude=.012),headers={'Content-Type':'audio/wav','X-Pulse-Kind':'monitor','X-Profile':'standard','X-Command-Id':'quiet-check'})
+        self.assertEqual(quiet.status_code,422,quiet.text)
+        self.assertIn('Record again',quiet.text)
+        # Loud bursts and near-silence alternating, like people talking over the machine.
+        bursts=np.sin(2*np.pi*220*np.arange(4*16000)/16000)*.12*np.repeat([1 if i%2 else .03 for i in range(32)],2000)
+        output=io.BytesIO()
+        with wave.open(output,'wb') as wav:
+            wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(16000); wav.writeframes((bursts*32767).astype('<i2').tobytes())
+        unsteady=self.client.post(f'/api/machines/{machine}/pulses',content=output.getvalue(),headers={'Content-Type':'audio/wav','X-Pulse-Kind':'monitor','X-Profile':'standard','X-Command-Id':'unsteady-check'})
+        self.assertEqual(unsteady.status_code,422,unsteady.text)
+        state=self.client.get('/api/workshop').json()
+        self.assertFalse([r for r in state['recordings'] if r['machineId']==machine and r['kind']=='monitor'])
+        self.assertEqual(self.pulse(machine,kind='monitor').status_code,200)
+
     def test_database_survives_application_restart(self):
         machine=self.machine()
         other=TestClient(create_app(self.db),base_url='http://localhost',client=('127.0.0.1',1235))
