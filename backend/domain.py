@@ -10,7 +10,9 @@ from .store import Conflict,fingerprint
 from .cases import FAULTS,REVIEW_REASONS,alert_pause_active,signature,related_repairs
 
 MODES={'low','standard','high'}
-TYPES={'Powerloom','Flour mill','Pump','Machine shop','Fan','Other'}
+TYPES={'Powerloom','Flour mill','Pump','Machine shop','Fan','Vehicle engine','Other'}
+# Setup questions asked before trusting a learned normal sound. 'unknown' is always a valid answer.
+SETUP={'service':{'recent','months','long','unknown'},'secondHand':{'no','yes','unknown'},'symptoms':{'no','yes','unknown'}}
 stamp=lambda:datetime.now(timezone.utc).isoformat().replace('+00:00','Z')
 uid=lambda:str(uuid4())
 
@@ -19,6 +21,16 @@ def text(payload,key,minimum=1,maximum=2000,default=''):
     value=payload.get(key,default)
     if not isinstance(value,str) or not minimum<=len(value.strip())<=maximum: raise ValueError(f'{key}: enter {minimum}–{maximum} characters.')
     return value.strip()
+
+
+def setup_answers(payload,previous=None):
+    previous=previous or {}
+    answers={key:payload.get(key,previous.get(key,'unknown')) for key in SETUP}
+    for key,allowed in SETUP.items():
+        if answers[key] not in allowed: raise ValueError(f'{key}: choose one of the listed answers.')
+    mechanic=payload.get('mechanicChecked',previous.get('mechanicChecked',False))
+    if not isinstance(mechanic,bool): raise ValueError('mechanicChecked must be true or false.')
+    return {**answers,'mechanicChecked':mechanic,'updatedAt':stamp()}
 
 
 def event(state,machine_id,title,detail='',**extra):
@@ -87,6 +99,7 @@ def execute(store,command,actor):
             if payload.get('type') not in TYPES or payload.get('mode') not in MODES: raise ValueError('Choose a supported machine type and load.')
             machine={'id':uid(),'name':text(payload,'name',1,80),'type':payload['type'],'mode':payload['mode'],'location':text(payload,'location',0,80),
                      'window':text(payload,'window',0,120) or 'After shift; time to be confirmed','demo':False,'createdAt':stamp()}
+            if any(key in payload for key in SETUP): machine['setup']=setup_answers(payload)
             state['machines'].append(machine); event(state,machine['id'],'Machine registered','Collect confirmed normal pulse rounds.'); result['machine']=machine
         elif kind=='machine.mode':
             machine=find(state,'machines',payload.get('id'))
@@ -94,6 +107,11 @@ def execute(store,command,actor):
             if payload.get('mode') not in MODES: raise ValueError('Unsupported operating load.')
             if db.execute("SELECT 1 FROM live_sessions WHERE machine_id=? AND status IN ('listening','calibrating') AND last_seen>?",(machine['id'],time.time()-45)).fetchone(): raise Conflict('Stop the live session before changing load.')
             machine['mode']=payload['mode']; event(state,machine['id'],'Operating profile changed',machine['mode'])
+        elif kind=='machine.setup':
+            machine=find(state,'machines',payload.get('id'));previous=machine.get('setup')
+            machine['setup']=setup_answers(payload,previous)
+            if machine['setup']['mechanicChecked'] and not (previous or {}).get('mechanicChecked'):event(state,machine['id'],'Mechanic confirmed normal sound','The owner recorded that a mechanic inspected the machine at setup.')
+            else:event(state,machine['id'],'Setup answers updated','Health questions saved for this machine.')
         elif kind=='settings.language':
             if payload.get('language') not in ['en','hi','kn']: raise ValueError('Choose English, Hindi or Kannada.')
             state['settings']['language']=payload['language']
