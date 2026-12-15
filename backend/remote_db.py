@@ -46,7 +46,8 @@ class Connection:
     def close(self):
         if not self.closed:
             self.closed=True
-            if self.failed and self.owner.db is not None:
+            # A remote stream must not survive into another request/worker.
+            if self.owner.db is not None:
                 try:self.owner.db.close()
                 except self.owner.errors:pass
                 self.owner.db=None
@@ -68,7 +69,8 @@ class RemoteDatabase:
         self.path=str(path);self.url=url;self.token=token;self.db=None;self.lock=threading.RLock()
 
     def connect(self):
-        self.lock.acquire()
+        if not self.lock.acquire(timeout=3):
+            raise StorageUnavailable('Workshop storage is busy. Keep the recording and retry shortly.')
         try:
             if self.db is None:
                 self.db=self.driver.connect(self.url,auth_token=self.token,_check_same_thread=False,timeout=15)
