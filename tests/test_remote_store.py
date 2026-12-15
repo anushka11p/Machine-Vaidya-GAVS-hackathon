@@ -45,6 +45,6 @@ class LibsqlProductTests(product.ProductTests):
         import libsql
         store=self.app.state.store
         with patch.object(store.remote.db,'execute',side_effect=libsql.Error('private-database-token')):
-            response=self.client.get('/api/health')
+            response=self.client.get('/api/ready')
         self.assertEqual(response.status_code,503)
         self.assertNotIn('private-database-token',response.text)

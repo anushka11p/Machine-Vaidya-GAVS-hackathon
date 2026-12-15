@@ -157,7 +157,12 @@ def create_app(db_path=None,config_path=None):
         return who
 
     @app.get('/api/health')
-    def health():
+    async def health():
+        # Render's liveness probe must not queue behind a remote SQL transaction.
+        return {'status':'ok','storage':storage,'version':'0.2.0','time':stamp()}
+
+    @app.get('/api/ready')
+    def ready():
         with store.connect() as db: db.execute('SELECT 1').fetchone()
         return {'status':'ok','storage':storage,'version':'0.2.0','time':stamp()}
 
