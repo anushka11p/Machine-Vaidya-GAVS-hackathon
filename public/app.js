@@ -10,10 +10,10 @@ import { decodeFile, startCapture } from './audio.js';
 import { renderWorkshop, escapeHtml as e, icon } from './ui.js';
 
 const app=document.querySelector('#app'),dialog=document.querySelector('#dialog');
-const entryView=new URLSearchParams(location.search).get('view');
+const {entryView,demoMode}=api;
 const viewerMode=()=>state?.access?.role==='viewer';
 let state,connection=null,search='',filter='all',machineView=matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter='all',busy=false,saving=false,capture=null,captured=null,captureMachineId=null,captureUrl=null,stopTimer=null,toastTimer=null,swReady=false,captureGeneration=0,modalOpener=null;
-let hostedAccess=false,devicesRefreshing=false,standaloneOwnerSignIn=false;
+let hostedAccess=api.hosted,devicesRefreshing=false;
 let deviceLanguage='';
 try {deviceLanguage=localStorage.getItem('mv-language')||'';}catch {}
 const language=()=>deviceLanguage||state?.settings?.language||'en';
@@ -55,11 +55,11 @@ function render() {
   const openDetails=app.dataset.route===route?[...app.querySelectorAll('details')].map(detail=>detail.open):[];
   const selected=liveSelected||route.split('/')[1]||state.machines[0]?.id;
   const readOnly=viewerMode();
-  app.innerHTML=renderWorkshop({...state,settings:{...state.settings,language:language()}},{route,connection,search,filter,machineView:matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter,swReady,connected,pendingCount,readOnly,
-    productContent:route.startsWith('listen')?livePage(state,{selected,running:!!liveSession,starting:liveBusy,message:liveMessage,latest:liveLatest,count:liveCount,started:liveStarted,connected,phase:livePhase,readOnly}):route==='devices'?readOnly?`<div class="page-heading"><div><h1>${t('Phones & sensors')}</h1><p>${t('Ask the workshop owner to open Phones and select Generate pairing code.')}</p></div><a class="btn primary" href="/?view=pair">${t('Pair this device')}</a></div>`:devicesPage(deviceInfo,connected):route==='outbox'&&!readOnly?outboxPage(outbox,state):null});
+  app.innerHTML=renderWorkshop({...state,settings:{...state.settings,language:language()}},{route,connection,search,filter,machineView:matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter,swReady,connected,pendingCount,readOnly,demoMode,
+    productContent:route.startsWith('listen')?livePage(state,{selected,running:!!liveSession,starting:liveBusy,message:liveMessage,latest:liveLatest,count:liveCount,started:liveStarted,connected,phase:livePhase,readOnly}):route==='devices'?readOnly?`<div class="page-heading"><div><h1>${t('Phones & sensors')}</h1><p>${t('Get a pairing code from the workshop owner.')}</p></div><a class="btn primary" href="/?view=pair">${t('Pair this device')}</a></div>`:devicesPage(deviceInfo,connected,demoMode):route==='outbox'&&!readOnly?outboxPage(outbox,state):null});
   if(readOnly) {
     for(const control of app.querySelectorAll('[data-action], form, .plan-actions')) {
-      if(control.dataset.action!=='clear-filters')control.remove();
+      if(!['owner-sign-in','clear-filters'].includes(control.dataset.action))control.remove();
     }
   }
   if((liveSession||liveBusy)&&!route.startsWith('listen')) app.querySelector('main').insertAdjacentHTML('afterbegin',`<div class="sync-strip live-banner"><a class="text-link" href="#listen/${liveSelected}">${t(!liveSession?'Requesting microphone access…':livePhase==='calibrate'?'Learning normal':'Listening continues.')}</a><button class="btn" data-action="live-stop">${icon('close')}${t('Stop listening')}</button></div>`);
@@ -71,7 +71,7 @@ function render() {
   if(nextConsent&&consent?.machine===app.querySelector('#live-machine')?.value&&consent.profile===nextConsent.dataset.profile)nextConsent.checked=true;
   if(state.access?.role==='operator') {
     app.querySelector('.sync-strip')?.insertAdjacentHTML('beforeend','<p class="small muted">Operator access · record audio and observations. An owner approves changes.</p>');
-    const ownerActions=['import-workshop','delete-machine','add-machine','setup-questions','mechanic-checked','approve','defer','repair','agent','agent-team','pair-code','revoke-device','demo-pulse','verify-provider','review-alert','resume-alerts'];
+    const ownerActions=['import-workshop','delete-machine','add-machine','setup-questions','mechanic-checked','approve','defer','repair','agent','agent-team','pair-code','revoke-device','load-demo','demo-pulse','verify-provider','review-alert','resume-alerts'];
     for(const button of app.querySelectorAll('[data-action]')) if(ownerActions.includes(button.dataset.action)){button.disabled=true;button.title='Owner access required';}
     for(const form of app.querySelectorAll('form[data-form]')) if(['import-workshop','machine','setup','plan','repair','contact','quote','service','review-alert'].includes(form.dataset.form)) for(const control of form.elements){control.disabled=true;control.title='Owner access required';}
     for(const control of app.querySelectorAll('#operating-mode,#pair-role')){control.disabled=true;control.title='Owner access required';}
@@ -357,14 +357,17 @@ async function handleAction(button) {
   }
   if(action==='local-login') {await api.request('/api/local-login',{method:'POST'});location.reload();return;}
   if(action==='logout') {
-    if((await api.pendingPulses()).length)throw new Error('Send or remove pending recordings before logging out.');
-    if(!confirm(t('Log out of this device?')))return;
+    if(!demoMode&&(await api.pendingPulses()).length)throw new Error('Send or remove pending recordings before logging out.');
+    if(!confirm(t(demoMode?'Reset this demo and remove your changes?':'Log out of this device?')))return;
     if(liveSession||liveBusy)await stopLive();
     await closeDialog();
     await api.request('/api/logout',{method:'POST'});
     eventSource?.close();clearTimeout(refreshTimer);state=null;connected=false;
     formDrafts.clear();pendingCommandIds.clear();
-    await api.clearCachedState();location.reload();return;
+    await api.clearCachedState();
+    if(demoMode)await api.clearPending();
+    if(demoMode||hostedAccess){location.replace('/#overview');location.reload();return;}
+    location.reload();return;
   }
   if(action==='delete-machine') {
     const machine=machineById(id);if(!machine)return;
@@ -514,7 +517,7 @@ document.addEventListener('click',async event=>{
 document.addEventListener('submit',async event=>{
   const form=event.target.closest('[data-form]');if(!form) return;event.preventDefault();if(busy) return;
   if(!form.reportValidity()) return;
-  if(form.dataset.form==='owner-login') {const error=dialog.open?dialog.querySelector('#dialog-error'):document.querySelector('#auth-error');if(error)error.textContent='';}
+  if(form.dataset.form==='owner-login'){const error=document.querySelector('#auth-error');if(error)error.textContent='';}
   busy=true;const submit=form.querySelector('[type="submit"]');if(submit) submit.disabled=true;
   const fields=Object.fromEntries(new FormData(form));
   try {
@@ -529,9 +532,9 @@ document.addEventListener('submit',async event=>{
       const result=await(await api.request('/api/workshop/import',{method:'POST',headers:{'Content-Type':'application/zip'},body:archive,signal:AbortSignal.timeout(180000)})).json();
       await adopt(result.state);await closeDialog();location.hash='overview';render();toast('Workshop history imported.');return;
     } else if(form.dataset.form==='owner-login') {
-      await api.request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:fields.password})});form.reset();if(standaloneOwnerSignIn){location.replace(location.hash==='#devices'?'/#devices':'/#overview');return;}await closeDialog();location.reload();return;
+      await api.request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:fields.password})});form.reset();await closeDialog();location.replace('/?view=workshop'+(location.hash||'#overview'));return;
     } else if(form.dataset.form==='pair') {
-      await api.request('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});location.replace('/#overview');return;
+      await api.request('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});location.replace(hostedAccess?'/?view=workshop#overview':'/#overview');return;
     } else if(form.dataset.form==='machine') {
       const result=await mutate('machine.create',fields);
       await closeDialog();location.hash='machine/'+result.machine.id;toast('Machine added to the server. Start with confirmed normal recordings.');
@@ -608,7 +611,7 @@ window.addEventListener('hashchange',async()=>{
   if(incidentId) document.getElementById('plan-'+incidentId)?.scrollIntoView({block:'start'});
   document.querySelector('#main')?.focus({preventScroll:true});
 });
-window.addEventListener('online',()=>{if(!standaloneOwnerSignIn)(viewerMode()?refreshOverview():reconnect()).catch(reportError);});
+window.addEventListener('online',()=>{reconnect().catch(reportError);});
 window.addEventListener('offline',()=>{connected=false;liveNeedsRecovery=!!liveSession;connection=null;render();});
 window.addEventListener('resize',()=>{
   const compact=matchMedia('(max-width:650px)').matches;
@@ -620,14 +623,15 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pagehide',()=>{
     if(liveSession&&!liveSession.localOnly) {
-    navigator.sendBeacon('/api/commands',new Blob([JSON.stringify({id:crypto.randomUUID(),kind:'live.stop',payload:{id:liveSession.id}})],{type:'application/json'}));
+    navigator.sendBeacon(api.apiPath('/api/commands'),new Blob([JSON.stringify({id:crypto.randomUUID(),kind:'live.stop',payload:{id:liveSession.id}})],{type:'application/json'}));
     liveCapture?.stop();
   }
 });
 
 function watchWorkshop() {
+  if(demoMode)return;
   if(eventSource) eventSource.close();
-  eventSource=new EventSource('/api/events');
+  eventSource=new EventSource(api.apiPath('/api/events'));
   eventSource.addEventListener('workshop',async event=>{
     const revision=JSON.parse(event.data).revision;
     pendingRevision=Math.max(pendingRevision,revision);scheduleRefresh();
@@ -667,8 +671,14 @@ function scheduleRefresh(force=false) {
 setInterval(()=>{if(state&&!document.hidden&&eventSource&&eventSource.readyState!==EventSource.OPEN)scheduleRefresh(true);},10000);
 async function reconnect() {
   const shared=await api.workshop();
+  if(demoMode&&state?.settings?.demoSession!==shared.settings.demoSession) {
+    await api.clearPending();
+    await api.cacheState(shared);
+    location.reload();
+    return;
+  }
   if((!connected||liveNeedsRecovery)&&liveSession)await restoreLiveSession();
-  await adopt(shared);await refreshConnection();await syncPending();watchWorkshop();
+  await adopt(shared);await refreshConnection();await syncPending().catch(()=>{});watchWorkshop();
   if(location.hash==='#devices') await refreshDevices();render();
 }
 async function restoreLegacyAudio(shared) {
@@ -681,44 +691,19 @@ async function restoreLegacyAudio(shared) {
 
 function renderEntry() {
   setLanguage(language());
-  app.innerHTML=standaloneOwnerSignIn?
+  app.innerHTML=hostedAccess&&entryView!=='pair'?
     `<main class="pair-screen"><img src="/icon.svg" width="48" height="48" alt=""><h1 class="mt-20">${t('Owner sign in')}</h1>${ownerSignInForm()}<p class="form-error" id="auth-error" role="alert" tabindex="-1"></p><a class="text-link mt-16" href="/#overview">${t('Back to workshop')}</a></main>`:
     pairPage(language(),hostedAccess,entryView);
   localize(app);
-  if(standaloneOwnerSignIn)app.querySelector('[autofocus]')?.focus();
-}
-
-async function refreshOverview() {
-  state=await (await api.request('/api/overview')).json();
-  connected=true;
-  pendingCount=0;
-  render();
+  if(hostedAccess&&entryView!=='pair')app.querySelector('[autofocus]')?.focus();
 }
 
 async function openEntry() {
-  hostedAccess=(await(await api.request('/api/access')).json()).hosted;
-  if(!hostedAccess) {
-    renderEntry();
-    return;
-  }
-  const url=new URL(location.href);
-  url.searchParams.delete('view');
-  history.replaceState(null,'',url);
-  try {await refreshOverview();}
-  catch {showOverviewUnavailable();}
-}
-function showOverviewUnavailable() {
-  app.innerHTML=`<main class="pair-screen"><img src="/icon.svg" width="48" height="48" alt=""><h1 class="mt-20">${t('Workshop overview is unavailable')}</h1><button class="btn primary" data-action="reload">${t('Try again')}</button><div class="row wrap mt-20"><a class="text-link" href="/?view=pair">${t('Pair this device')}</a></div></main>`;
-  localize(app);
+  renderEntry();
 }
 
 async function boot() {
   try {
-    if(entryView==='owner') {
-      standaloneOwnerSignIn=true;
-      renderEntry();
-      return;
-    }
     if(entryView==='pair') {
       // Connection metadata controls help links, not whether a phone can enter its code.
       hostedAccess=null;
@@ -731,7 +716,7 @@ async function boot() {
       }).catch(()=>{});
       return;
     }
-    if(entryView) {
+    if(entryView&&!['owner','workshop'].includes(entryView)) {
       const url=new URL(location.href);
       url.searchParams.delete('view');
       history.replaceState(null,'',url);
@@ -739,20 +724,21 @@ async function boot() {
     let cache;
     try {
       let shared=await api.workshop();
-      pendingCount=(await api.pendingPulses()).length;
-      cache=await api.cachedState();
-      if(!shared.machines.length) {
+      try {pendingCount=(await api.pendingPulses()).length;cache=await api.cachedState();}catch {}
+      if(demoMode&&cache?.settings?.demoSession!==shared.settings.demoSession) {
+        await api.clearPending().catch(()=>{});
+        pendingCount=0;
+      }
+      if(!demoMode&&!shared.machines.length) {
         const legacy=await loadState();
         if(legacy?.machines?.length) {const imported=await api.command('legacy.import',{state:legacy});shared=imported.state;}
       }
-      await adopt(shared);await refreshConnection();await syncPending();watchWorkshop();
-      restoreLegacyAudio(shared).catch(error=>toast('History is available. Some legacy audio still needs transfer from this browser: '+error.message));
+      await adopt(shared);await refreshConnection();await syncPending().catch(()=>{});watchWorkshop();
+      if(!demoMode)restoreLegacyAudio(shared).catch(error=>toast('History is available. Some legacy audio still needs transfer from this browser: '+error.message));
       if(location.hash==='#devices') await refreshDevices();render();
     } catch(error) {
-      if(error.status===401) {state=null;await openEntry();return;}
-      if(!cache) {
-        try {cache=await api.cachedState();pendingCount=(await api.pendingPulses()).length;}catch {}
-      }
+      if(error.status===401&&!demoMode) {state=null;await openEntry();return;}
+      if(!cache) {try {cache=await api.cachedState();pendingCount=(await api.pendingPulses()).length;}catch {}}
       if(!cache) throw error;
       state=cache;connected=false;toast('Server unavailable. Showing the last synchronized workshop. Saved pulse rounds can be queued offline.');render();
     }
@@ -761,12 +747,12 @@ async function boot() {
       catch {toast('Offline app caching is unavailable. Keep the local server running.');}
     }
   } catch(error) {
-    if(!state&&(hostedAccess||location.protocol==='https:')) {showOverviewUnavailable();return;}
+    if(demoMode) {
+      app.innerHTML=`<main class="pair-screen"><h1>${t('Workshop overview is unavailable')}</h1><button class="btn primary" data-action="reload">${t('Try again')}</button></main>`;
+      return;
+    }
     app.innerHTML=`<div class="boot"><img src="/icon.svg" width="60" height="60" alt=""><h1>Let’s reopen your workshop.</h1><p>${e(error.message)}</p><p class="small">Allow browser storage, then reload. Existing data has not been reset.</p><button class="btn primary" data-action="reload">Reload app</button></div>`;
   }
 }
-setInterval(()=>{
-  if(viewerMode()&&!document.hidden&&!dialog.open)refreshOverview().catch(()=>{connected=false;render();});
-},60000);
 matchMedia('(min-width:900px)').addEventListener('change',()=>{if(state)render();});
 boot();

@@ -1,5 +1,10 @@
 // Owner actions and their feedback, shared by dialogs and asynchronous updates.
 export default [
+['Reset demo','डेमो रीसेट करें','ಡೆಮೊ ಮರುಹೊಂದಿಸಿ'],
+['Reset this demo and remove your changes?','इस डेमो को रीसेट करके अपने बदलाव हटाएँ?','ಈ ಡೆಮೊವನ್ನು ಮರುಹೊಂದಿಸಿ ನಿಮ್ಮ ಬದಲಾವಣೆಗಳನ್ನು ತೆಗೆದುಹಾಕುವುದೇ?'],
+['Demo browser','डेमो ब्राउज़र','ಡೆಮೊ ಬ್ರೌಸರ್'],
+['Use the microphone on this device to try listening. Phone pairing belongs to the private workshop.','जाँच आज़माने के लिए इस डिवाइस के माइक्रोफ़ोन का इस्तेमाल करें। फ़ोन निजी कारखाने में जोड़े जाते हैं।','ಪರೀಕ್ಷಿಸಲು ಈ ಸಾಧನದ ಮೈಕ್ರೊಫೋನ್ ಬಳಸಿ. ಫೋನ್ ಜೋಡಣೆ ಖಾಸಗಿ ಕಾರ್ಯಾಗಾರದಲ್ಲಿ ಲಭ್ಯವಿದೆ.'],
+
 ['Back to workshop','कारखाने पर वापस जाएँ','ಕಾರ್ಯಾಗಾರಕ್ಕೆ ಹಿಂದಿರುಗಿ'],
 ['Show password','पासवर्ड दिखाएँ','ಪಾಸ್‌ವರ್ಡ್ ತೋರಿಸಿ'],
 ['Sign in to listen','सुनने के लिए साइन इन करें','ಆಲಿಸಲು ಸೈನ್ ಇನ್ ಮಾಡಿ'],

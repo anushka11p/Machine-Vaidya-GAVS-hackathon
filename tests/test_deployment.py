@@ -63,6 +63,39 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/workshop').status_code,200);copied.close()
 
 
+    def test_public_demo_matches_submission_and_isolates_browser_changes(self):
+        self.assertEqual(self.login().status_code,200)
+        self.client.post('/api/commands',json={'id':'create','kind':'machine.create','payload':{
+            'name':'Production loom','type':'Powerloom','mode':'standard','location':'Private workshop address'}})
+        peer=('203.0.113.11',1234)
+        with TestClient(self.app,base_url='https://factory.example',client=peer) as guest, TestClient(self.app,base_url='https://factory.example',client=peer) as second:
+            self.assertIn('data-hosted',guest.get('/').text)
+            response=guest.get('/demo/api/workshop')
+            self.assertEqual(response.status_code,200,response.text)
+            demo=response.json()
+            self.assertEqual(demo['settings']['presentation'],'submission-demo')
+            self.assertEqual(len(demo['machines']),5)
+            self.assertEqual(len(demo['incidents']),3)
+            self.assertNotIn('Production loom',response.text)
+            self.assertIn('Path=/demo',response.headers['set-cookie'])
+            first=demo['machines'][0]['id']
+            command={'id':'delete','kind':'machine.delete','payload':{'id':first,'confirmed':True}}
+            self.assertEqual(second.post('/demo/api/commands',json=command).status_code,401)
+            self.assertEqual(guest.post('/demo/api/commands',json=command,headers={'Origin':'https://elsewhere.example'}).status_code,403)
+            before=second.get('/demo/api/workshop').json()
+            self.assertNotEqual(before['settings']['demoSession'],demo['settings']['demoSession'])
+            removed=guest.post('/demo/api/commands',json=command,headers={'Origin':'https://factory.example'})
+            self.assertEqual(removed.status_code,200,removed.text)
+            self.assertEqual(len(removed.json()['state']['machines']),4)
+            self.assertEqual(len(second.get('/demo/api/workshop').json()['machines']),5)
+            self.assertEqual(guest.post('/demo/api/workshop/import',content=b'test').status_code,404)
+            self.assertEqual(guest.post('/demo/api/commands',json={'id':'pair','kind':'device.pair','payload':{}}).status_code,403)
+            for route in ['/api/workshop','/api/export','/api/devices','/api/audio/private']:
+                self.assertEqual(guest.get(route).status_code,401)
+            self.assertEqual(guest.post('/demo/api/logout').status_code,200)
+            self.assertEqual(len(guest.get('/demo/api/workshop').json()['machines']),5)
+        self.assertEqual([m['name'] for m in self.client.get('/api/workshop').json()['machines']],['Production loom'])
+
     def test_public_overview_reads_live_status_without_private_workshop_data(self):
         self.assertEqual(self.login().status_code,200)
         self.client.post('/api/commands',json={'id':'create','kind':'machine.create','payload':{
