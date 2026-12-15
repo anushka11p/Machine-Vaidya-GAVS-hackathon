@@ -5,7 +5,7 @@ import { loadState, getAudio } from './storage.js';
 import * as api from './client.js';
 import { listen } from './live.js';
 import { requestLocalAdvice } from './agents.js';
-import { livePage,devicesPage,pairPage,outboxPage,ownerSignInForm,phonePairAddress } from './product-ui.js';
+import { livePage,devicesPage,pairPage,pairGuidance,outboxPage,ownerSignInForm,phonePairAddress } from './product-ui.js';
 import { decodeFile, startCapture } from './audio.js';
 import { renderWorkshop, escapeHtml as e, icon } from './ui.js';
 
@@ -697,7 +697,7 @@ async function refreshOverview() {
 
 async function openEntry() {
   hostedAccess=(await(await api.request('/api/access')).json()).hosted;
-  if(!hostedAccess||entryView==='pair') {
+  if(!hostedAccess) {
     renderEntry();
     return;
   }
@@ -720,7 +720,15 @@ async function boot() {
       return;
     }
     if(entryView==='pair') {
-      await openEntry();
+      // Connection metadata controls help links, not whether a phone can enter its code.
+      hostedAccess=null;
+      renderEntry();
+      api.request('/api/access').then(response=>response.json()).then(access=>{
+        if(typeof access?.hosted!=='boolean')return;
+        hostedAccess=access.hosted;
+        const guidance=app.querySelector('[data-pair-guidance]');
+        if(guidance){guidance.innerHTML=pairGuidance(hostedAccess);localize(guidance);}
+      }).catch(()=>{});
       return;
     }
     if(entryView) {

@@ -100,6 +100,20 @@ async function run() {
   await restricted.getByRole('heading',{name:'Workshop overview',exact:true}).waitFor({timeout:5000});
   assert.equal(await restricted.locator('dialog[open]').count(),0);
   await restricted.close();
+  const draft=await browser.newPage({ignoreHTTPSErrors:true});
+  let resolveMetadata;
+  const delayedMetadata=new Promise(resolve=>{resolveMetadata=resolve;});
+  await draft.route('**/api/access',async route=>{await delayedMetadata;return route.fulfill({status:200,json:{hosted:false}});});
+  const draftName=draft.getByLabel('Name this device',{exact:true});
+  try {
+    await draft.goto(base+'/?view=pair');
+    await draftName.fill('Name typed before metadata',{timeout:3000});
+    await draftName.focus();
+  } finally {resolveMetadata();}
+  await draft.getByRole('link',{name:'Android setup guide',exact:true}).waitFor({timeout:5000});
+  assert.equal(await draftName.inputValue(),'Name typed before metadata');
+  assert.equal(await draftName.evaluate(element=>element===document.activeElement),true);
+  await draft.close();
   const direct=await browser.newPage({ignoreHTTPSErrors:true});
   direct.on('pageerror',error=>errors.push(error.message));
   let overviewAttempts=0;
@@ -136,9 +150,21 @@ async function run() {
   assert.equal(pairing.role,'operator');
   const phone=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:390,height:840},isMobile:true,hasTouch:true});
   phone.on('pageerror',error=>errors.push(error.message));
-  await phone.goto(base+'/?view=pair');
-  await phone.getByLabel('Pairing code',{exact:true}).fill(pairing.code);
-  await phone.getByLabel('Name this device',{exact:true}).fill('Fixture phone');
+  let releaseAccess;
+  const pendingAccess=new Promise(resolve=>{releaseAccess=resolve;});
+  let requestedAccess=false;
+  await phone.route('**/api/access',async route=>{
+    requestedAccess=true;
+    await pendingAccess;
+    return route.fulfill({status:503,json:{error:'Access metadata temporarily unavailable'}});
+  });
+  try {
+    await phone.goto(base+'/?view=pair');
+    await phone.getByLabel('Pairing code',{exact:true}).fill(pairing.code,{timeout:3000});
+    await phone.getByLabel('Name this device',{exact:true}).fill('Fixture phone');
+    assert.ok(requestedAccess,'The noncritical request remains pending while the form is usable');
+  } finally {releaseAccess();}
+  assert.equal(await phone.getByLabel('Name this device',{exact:true}).inputValue(),'Fixture phone');
   const paired=phone.waitForResponse(response=>response.url().endsWith('/api/pair'));
   await phone.getByRole('button',{name:'Pair this device',exact:true}).click();
   assert.equal((await paired).status(),200);

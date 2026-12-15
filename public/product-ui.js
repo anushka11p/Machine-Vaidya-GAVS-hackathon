@@ -54,8 +54,14 @@ export function ownerSignInForm() {
   </form>`;
 }
 
+export function pairGuidance(hosted) {
+  if(hosted!==false)return `<div class="row wrap mt-20"><a class="text-link" href="/#overview">${icon('back')}${t('Back to workshop')}</a></div>`;
+  const loopback=['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+  return `${loopback?`<button class="btn wide mt-20" data-action="local-login">${t('Open workshop')}</button>`:''}<a class="text-link mt-16" href="/phone-setup.html">${t('Android setup guide')} ${icon('arrow')}</a>`;
+}
+
 export function pairPage(language='en',hosted=false) {
-  return `<main class="pair-screen"><div class="row between"><img src="/icon.svg" width="48" height="48" alt=""><label class="visually-hidden" for="entry-language">${t('Language')}</label><select id="entry-language">${Object.entries(languages).map(([key,label])=>`<option value="${key}" ${key===language?'selected':''}>${label}</option>`).join('')}</select></div><h1 class="mt-20">${t('Connect your phone')}</h1><p>${t('Ask the workshop owner to open Phones and select Generate pairing code.')}</p><form class="stack mt-20" data-form="pair"><label class="field">${t('Pairing code')}<input name="code" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required autocomplete="one-time-code"></label><label class="field">${t('Name this device')}<input name="name" maxlength="80" required></label><button class="btn primary" type="submit">${t('Pair this device')} ${icon('arrow')}</button></form>${hosted?`<div class="row wrap mt-20"><a class="text-link" href="/#overview">${icon('back')}${t('Back to workshop')}</a></div>`:''}<p class="form-error" id="auth-error" role="alert" tabindex="-1"></p>${!hosted&&['localhost','127.0.0.1','[::1]'].includes(location.hostname)?`<button class="btn wide mt-20" data-action="local-login">${t('Open workshop')}</button>`:''}${hosted?'':`<a class="text-link mt-16" href="/phone-setup.html">${t('Android setup guide')} ${icon('arrow')}</a>`}</main>`;
+  return `<main class="pair-screen"><div class="row between"><img src="/icon.svg" width="48" height="48" alt=""><label class="visually-hidden" for="entry-language">${t('Language')}</label><select id="entry-language">${Object.entries(languages).map(([key,label])=>`<option value="${key}" ${key===language?'selected':''}>${label}</option>`).join('')}</select></div><h1 class="mt-20">${t('Connect your phone')}</h1><p>${t('Ask the workshop owner to open Phones and select Generate pairing code.')}</p><form class="stack mt-20" data-form="pair"><label class="field">${t('Pairing code')}<input name="code" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required autocomplete="one-time-code"></label><label class="field">${t('Name this device')}<input name="name" maxlength="80" required></label><button class="btn primary" type="submit">${t('Pair this device')} ${icon('arrow')}</button></form><div data-pair-guidance>${pairGuidance(hosted)}</div><p class="form-error" id="auth-error" role="alert" tabindex="-1"></p></main>`;
 }
 
 export function outboxPage(pulses,state) {
