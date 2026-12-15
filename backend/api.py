@@ -2,10 +2,9 @@ import asyncio
 import ipaddress
 import json
 import os
-import re
 import secrets
 import time
-from datetime import datetime,timezone
+from datetime import date,datetime,timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -15,7 +14,7 @@ from fastapi.responses import JSONResponse,Response,FileResponse,StreamingRespon
 from pydantic import BaseModel,Field,ConfigDict
 
 from .store import Store,Conflict,fingerprint
-from .domain import execute,add_pulse,uid,stamp,find,event
+from .domain import execute,add_pulse,uid,stamp,find,event,MODES,TYPES
 from .signals import analyze_wav
 from .connections import read_config,configuration_status,verify_connection,config_fingerprint,ProviderFailure
 
@@ -175,23 +174,58 @@ def create_app(db_path=None,config_path=None):
         if not production:
             return JSONResponse({'error':'Public overview is available on the hosted workshop.'},404)
         state=store.state()
-        safe_id=re.compile(r'[a-zA-Z0-9_-]{1,100}').fullmatch
-        machines=[{key:row[key] for key in ('id','name','type','mode')} for row in state['machines'] if not row.get('demo') and safe_id(row['id'])]
-        ids={row['id'] for row in machines}
+        # This projection is public. Keep private IDs and free-form names out of it.
+        def public_timestamp(value):
+            if not isinstance(value,str):return None
+            try:
+                dt=datetime.fromisoformat(value.replace('Z','+00:00'))
+                return dt.astimezone(timezone.utc).isoformat(timespec='seconds').replace('+00:00','Z') if dt.tzinfo else None
+            except (ValueError,OverflowError):
+                return None
+        public_ids={}
+        machines=[]
+        for row in sorted(state['machines'],key=lambda item:str(item.get('id',''))):
+            if row.get('demo') or row.get('simulation') or not isinstance(row.get('id'),str):
+                continue
+            number=len(machines)+1
+            public_id=public_ids[row['id']]=f'machine-{number}'
+            category,mode=row.get('type'),row.get('mode')
+            machines.append({'id':public_id,'name':f'Machine {number}',
+                             'type':category if isinstance(category,str) and category in TYPES else 'Other',
+                             'mode':mode if isinstance(mode,str) and mode in MODES else 'standard'})
         recordings=[]
         for row in state['recordings']:
-            if row['machineId'] not in ids:
+            original,mode,kind=row.get('machineId'),row.get('mode'),row.get('kind')
+            machine=public_ids.get(original) if isinstance(original,str) else None
+            if not machine or row.get('demo') or row.get('simulation') or row.get('source') in ('synthetic','demo'):
                 continue
-            readings={key:row[key] for key in ('machineId','mode','kind','createdAt')}
-            readings['capturedAt']=row.get('capturedAt')
-            readings['simulation']=row.get('simulation') is True
-            if row['kind']=='monitor':
-                readings['result']={'abnormal':bool((row.get('result') or {}).get('abnormal'))}
+            if not isinstance(mode,str) or mode not in MODES or kind not in ('baseline','monitor'):
+                continue
+            created=public_timestamp(row.get('createdAt'))
+            if not created:continue
+            readings={'mode':mode,'kind':kind,'createdAt':created,
+                      'machineId':machine,'capturedAt':public_timestamp(row.get('capturedAt'))}
+            if kind=='monitor':
+                result=row.get('result')
+                readings['result']={'abnormal':isinstance(result,dict) and result.get('abnormal') is True}
             recordings.append(readings)
-        incidents=[{key:row[key] for key in ('id','machineId','status')} for row in state['incidents'] if row['machineId'] in ids and safe_id(row['id'])]
+        incidents=[]
+        for row in state['incidents']:
+            original,status=row.get('machineId'),row.get('status')
+            if isinstance(original,str) and original in public_ids and not (row.get('demo') or row.get('simulation')) and status in (
+                'detected','draft','deferred','approved','awaiting_verification','resolved'
+            ):
+                incidents.append({'id':f'repair-{len(incidents)+1}','machineId':public_ids[original],'status':status})
+        daily_checks=[]
+        for row in state['dailyChecks']:
+            original,mode,count=row.get('machineId'),row.get('mode'),row.get('count')
+            if not isinstance(original,str) or original not in public_ids or not isinstance(mode,str) or mode not in MODES or type(count) is not int or count<0:
+                continue
+            try:day=date.fromisoformat(row['day']).isoformat()
+            except (KeyError,TypeError,ValueError):continue
+            daily_checks.append({'machineId':public_ids[original],'day':day,'mode':mode,'count':count})
         return {'machines':machines,'recordings':recordings,'incidents':incidents,
-                'dailyChecks':[row for row in state['dailyChecks'] if row['machineId'] in ids],
-                'events':[],'settings':{'language':'en'},'access':{'role':'viewer'}}
+                'dailyChecks':daily_checks,'events':[],'settings':{'language':'en'},'access':{'role':'viewer'}}
 
     @app.get('/api/status')
     def status(request:Request):require(request);return current_status()

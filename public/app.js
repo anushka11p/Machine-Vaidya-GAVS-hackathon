@@ -71,7 +71,7 @@ function render() {
   if(nextConsent&&consent?.machine===app.querySelector('#live-machine')?.value&&consent.profile===nextConsent.dataset.profile)nextConsent.checked=true;
   if(state.access?.role==='operator') {
     app.querySelector('.sync-strip')?.insertAdjacentHTML('beforeend','<p class="small muted">Operator access · record audio and observations. An owner approves changes.</p>');
-    const ownerActions=['import-workshop','delete-machine','add-machine','setup-questions','mechanic-checked','approve','defer','repair','agent','agent-team','pair-code','revoke-device','load-demo','demo-pulse','verify-provider','review-alert','resume-alerts'];
+    const ownerActions=['import-workshop','delete-machine','add-machine','setup-questions','mechanic-checked','approve','defer','repair','agent','agent-team','pair-code','revoke-device','demo-pulse','verify-provider','review-alert','resume-alerts'];
     for(const button of app.querySelectorAll('[data-action]')) if(ownerActions.includes(button.dataset.action)){button.disabled=true;button.title='Owner access required';}
     for(const form of app.querySelectorAll('form[data-form]')) if(['import-workshop','machine','setup','plan','repair','contact','quote','service','review-alert'].includes(form.dataset.form)) for(const control of form.elements){control.disabled=true;control.title='Owner access required';}
     for(const control of app.querySelectorAll('#operating-mode,#pair-role')){control.disabled=true;control.title='Owner access required';}
@@ -704,7 +704,12 @@ async function openEntry() {
   const url=new URL(location.href);
   url.searchParams.delete('view');
   history.replaceState(null,'',url);
-  await refreshOverview();
+  try {await refreshOverview();}
+  catch {showOverviewUnavailable();}
+}
+function showOverviewUnavailable() {
+  app.innerHTML=`<main class="pair-screen"><img src="/icon.svg" width="48" height="48" alt=""><h1 class="mt-20">${t('Workshop overview is unavailable')}</h1><button class="btn primary" data-action="reload">${t('Try again')}</button><div class="row wrap mt-20"><a class="text-link" href="/?view=pair">${t('Pair this device')}</a><a class="text-link" href="/?view=owner">${t('Owner sign in')}</a></div></main>`;
+  localize(app);
 }
 
 async function boot() {
@@ -723,10 +728,11 @@ async function boot() {
       url.searchParams.delete('view');
       history.replaceState(null,'',url);
     }
-    pendingCount=(await api.pendingPulses()).length;
-    const cache=await api.cachedState();
+    let cache;
     try {
       let shared=await api.workshop();
+      pendingCount=(await api.pendingPulses()).length;
+      cache=await api.cachedState();
       if(!shared.machines.length) {
         const legacy=await loadState();
         if(legacy?.machines?.length) {const imported=await api.command('legacy.import',{state:legacy});shared=imported.state;}
@@ -736,6 +742,9 @@ async function boot() {
       if(location.hash==='#devices') await refreshDevices();render();
     } catch(error) {
       if(error.status===401) {state=null;await openEntry();return;}
+      if(!cache) {
+        try {cache=await api.cachedState();pendingCount=(await api.pendingPulses()).length;}catch {}
+      }
       if(!cache) throw error;
       state=cache;connected=false;toast('Server unavailable. Showing the last synchronized workshop. Saved pulse rounds can be queued offline.');render();
     }
@@ -744,6 +753,7 @@ async function boot() {
       catch {toast('Offline app caching is unavailable. Keep the local server running.');}
     }
   } catch(error) {
+    if(!state&&(hostedAccess||location.protocol==='https:')) {showOverviewUnavailable();return;}
     app.innerHTML=`<div class="boot"><img src="/icon.svg" width="60" height="60" alt=""><h1>Let’s reopen your workshop.</h1><p>${e(error.message)}</p><p class="small">Allow browser storage, then reload. Existing data has not been reset.</p><button class="btn primary" data-action="reload">Reload app</button></div>`;
   }
 }

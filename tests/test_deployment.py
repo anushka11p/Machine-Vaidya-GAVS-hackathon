@@ -70,6 +70,8 @@ class DeploymentTests(unittest.TestCase):
         with store.transaction() as db:
             state=store.state(db)
             machine_id=state['machines'][0]['id']
+            state['machines'].append({**state['machines'][0],'id':'simulated-private-id',
+                'name':'Private rehearsal machine','simulation':True})
             state['events'].append({'id':'private-event','machineId':machine_id,'createdAt':'2026-12-15T00:00:00Z','detail':'Private operator notes'})
             store.save(db,state)
         guest=TestClient(self.app,base_url='https://factory.example',client=('203.0.113.11',1234))
@@ -78,10 +80,41 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(response.status_code,200)
             self.assertEqual(response.json()['access'],{'role':'viewer'})
             self.assertEqual(response.json()['machines'],[{
-                'id':machine_id,'name':'Production loom','type':'Powerloom','mode':'standard'}])
+                'id':'machine-1','name':'Machine 1','type':'Powerloom','mode':'standard'}])
+            self.assertNotIn(machine_id,response.text)
+            self.assertNotIn('Production loom',response.text)
+            self.assertNotIn('Private rehearsal machine',response.text)
+            self.assertEqual(self.client.get('/api/workshop').json()['machines'][0]['name'],'Production loom')
             self.assertNotIn('Private workshop address',response.text)
             self.assertNotIn('Private operator notes',response.text)
             for route in ['/api/workshop','/api/export','/api/devices','/api/audio/private']:
                 self.assertEqual(guest.get(route).status_code,401)
             self.assertEqual(guest.post('/api/commands',json={'id':'denied','kind':'machine.delete','payload':{'id':machine_id}}).status_code,401)
         finally:guest.close()
+
+    def test_public_projection_relabels_records_and_excludes_simulation(self):
+        stamp='2026-12-15T10:30:00Z'
+        machine={'id':'fixture-private-id','name':'Private fixture label','type':'Pump','mode':'standard'}
+        monitor={'machineId':machine['id'],'mode':'standard','kind':'monitor','createdAt':stamp,
+                 'result':{'abnormal':True,'message':'Private diagnostic text'},'audioId':'private-audio-key','capturedAt':'Private capture'}
+        state={'machines':[machine,{**machine,'id':'rehearsal','demo':True}],
+               'recordings':[monitor,{**monitor,'simulation':True},{**monitor,'source':'demo'},
+                             {**monitor,'machineId':'rehearsal'},{**monitor,'createdAt':'Private timestamp'},
+                             {**monitor,'createdAt':None}],
+               'incidents':[{'id':'fixture-private-incident','machineId':machine['id'],'status':'detected',
+                             'plan':{'notes':'Private mechanic notes'}},
+                            {'id':'simulated-incident','machineId':machine['id'],'status':'detected','simulation':True},
+                            {'id':'legacy-incident','machineId':machine['id'],'status':'Private note'}],
+               'dailyChecks':[{'machineId':machine['id'],'mode':'standard','day':'2026-12-15','count':1,
+                               'notes':'Private daily note'}]}
+        with patch.object(self.app.state.store,'state',return_value=state):
+            response=self.client.get('/api/overview')
+        self.assertEqual(response.status_code,200)
+        public=response.json()
+        self.assertEqual(len(public['machines']),1)
+        self.assertEqual(public['recordings'],[{'machineId':'machine-1','mode':'standard','kind':'monitor',
+                                                'createdAt':stamp,'capturedAt':None,'result':{'abnormal':True}}])
+        self.assertEqual(public['incidents'],[{'id':'repair-1','machineId':'machine-1','status':'detected'}])
+        self.assertEqual(public['dailyChecks'],[{'machineId':'machine-1','mode':'standard','day':'2026-12-15','count':1}])
+        for token in ['fixture-private-id','Private','fixture-private-incident','private-audio-key','rehearsal']:
+            self.assertNotIn(token,response.text)

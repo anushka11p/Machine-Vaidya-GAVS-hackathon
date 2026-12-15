@@ -45,8 +45,8 @@ async function run() {
   await page.getByRole('heading',{name:'Workshop overview'}).waitFor();
   assert.equal(new URL(page.url()).search,'');
   assert.equal(await page.locator('.floor-tile').count(),1);
-  assert.match(await page.locator('.floor-tile').innerText(),/Production loom/);
-  assert.doesNotMatch(await page.locator('main').innerText(),/Private address|sample workshop/i);
+  assert.match(await page.locator('.floor-tile').innerText(),/Machine 1/);
+  assert.doesNotMatch(await page.locator('main').innerText(),/Private address|Production loom|sample workshop/i);
   for(const width of [360,768,1440]) {
     await page.setViewportSize({width,height:900});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Overflow at '+width);
@@ -70,6 +70,25 @@ async function run() {
   assert.equal(await page.locator('.floor-tile').count(),1);
   assert.equal((await page.request.get(base+'/api/workshop')).status(),401);
   assert.equal((await page.request.post(base+'/api/commands',{data:{id:'test-denied',kind:'settings.language',payload:{language:'en'}}})).status(),401);
+  for(const endpoint of ['overview','workshop','access']) {
+    const retry=await browser.newPage({ignoreHTTPSErrors:true});
+    retry.on('pageerror',error=>errors.push(error.message));
+    let failures=0;
+    await retry.route('**/api/'+endpoint,route=>{if(failures++===0)return route.fulfill({status:503,json:{error:'Temporary outage'}});return route.continue();});
+    await retry.goto(base);
+    await retry.getByRole('heading',{name:'Workshop overview is unavailable'}).waitFor({timeout:5000});
+    await retry.getByRole('link',{name:'Pair this device',exact:true}).waitFor();
+    await retry.getByRole('button',{name:'Try again',exact:true}).click();
+    await retry.getByRole('heading',{name:'Workshop overview',exact:true}).waitFor({timeout:5000});
+    assert.equal(await retry.locator('dialog[open]').count(),0);
+    await retry.close();
+  }
+  const restricted=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:360,height:780},isMobile:true,hasTouch:true});
+  await restricted.addInitScript(()=>Object.defineProperty(window,'indexedDB',{get(){throw new DOMException('Test blocks browser storage','SecurityError');}}));
+  await restricted.goto(base);
+  await restricted.getByRole('heading',{name:'Workshop overview',exact:true}).waitFor({timeout:5000});
+  assert.equal(await restricted.locator('dialog[open]').count(),0);
+  await restricted.close();
   const direct=await browser.newPage({ignoreHTTPSErrors:true});
   direct.on('pageerror',error=>errors.push(error.message));
   let overviewAttempts=0;
@@ -86,8 +105,27 @@ async function run() {
   await direct.getByRole('button',{name:'Log out',exact:true}).waitFor({timeout:5000});
   assert.equal(new URL(direct.url()).search,'');
   assert.equal(overviewAttempts,0);
+  const pairedCode=await direct.request.post(base+'/api/commands',{data:{id:'judge-mobile-pair',kind:'device.pair',payload:{role:'operator'}}});
+  assert.equal(pairedCode.status(),200);
+  const {pairing}=await pairedCode.json();
+  const phone=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:390,height:840},isMobile:true,hasTouch:true});
+  phone.on('pageerror',error=>errors.push(error.message));
+  await phone.goto(base+'/?view=pair');
+  await phone.getByLabel('Pairing code',{exact:true}).fill(pairing.code);
+  await phone.getByLabel('Name this device',{exact:true}).fill('Fixture phone');
+  const paired=phone.waitForResponse(response=>response.url().endsWith('/api/pair'));
+  await phone.getByRole('button',{name:'Pair this device',exact:true}).click();
+  assert.equal((await paired).status(),200);
+  assert.equal((await (await phone.request.get(base+'/api/workshop')).json()).access.role,'operator');
+  await phone.waitForURL(base+'/#overview',{waitUntil:'domcontentloaded'});
+  await phone.getByRole('heading',{name:'Workshop overview',exact:true}).waitFor({timeout:5000});
+  await phone.reload({waitUntil:'domcontentloaded'});
+  assert.equal((await (await phone.request.get(base+'/api/workshop')).json()).access.role,'operator');
+  await phone.getByRole('heading',{name:'Workshop overview',exact:true}).waitFor({timeout:5000});
+  assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false);
+  await phone.close();
   await direct.close();
   assert.deepEqual(errors,[]);
-  console.log('PASS: HTTPS owner sign-in without an overview request, live landing, responsive layout, and phone pairing.');
+  console.log('PASS: public landing with blocked storage and recovery, HTTPS owner sign-in, and mobile pairing with session persistence.');
 }
 run().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{await browser?.close();server.kill();});
