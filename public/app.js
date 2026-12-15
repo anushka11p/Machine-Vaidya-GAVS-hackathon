@@ -59,7 +59,7 @@ function render() {
     productContent:route.startsWith('listen')?livePage(state,{selected,running:!!liveSession,starting:liveBusy,message:liveMessage,latest:liveLatest,count:liveCount,started:liveStarted,connected,phase:livePhase,readOnly}):route==='devices'?readOnly?`<div class="page-heading"><div><h1>${t('Phones & sensors')}</h1><p>${t('Get a pairing code from the workshop owner.')}</p></div><a class="btn primary" href="/?view=pair">${t('Pair this device')}</a></div>`:devicesPage(deviceInfo,connected):route==='outbox'&&!readOnly?outboxPage(outbox,state):null});
   if(readOnly) {
     for(const control of app.querySelectorAll('[data-action], form, .plan-actions')) {
-      if(!['owner-sign-in','clear-filters'].includes(control.dataset.action))control.remove();
+      if(control.dataset.action!=='clear-filters')control.remove();
     }
   }
   if((liveSession||liveBusy)&&!route.startsWith('listen')) app.querySelector('main').insertAdjacentHTML('afterbegin',`<div class="sync-strip live-banner"><a class="text-link" href="#listen/${liveSelected}">${t(!liveSession?'Requesting microphone access…':livePhase==='calibrate'?'Learning normal':'Listening continues.')}</a><button class="btn" data-action="live-stop">${icon('close')}${t('Stop listening')}</button></div>`);
@@ -352,7 +352,6 @@ async function stopLive(message='Listening stopped. Saved readings remain in you
 
 async function handleAction(button) {
   const action=button.dataset.action,id=button.dataset.id;
-  if(action==='owner-sign-in') {modal('Owner sign in',ownerSignInForm());return;}
   if(action==='import-workshop') {
     modal('Import history',`<form class="stack" data-form="import-workshop"><p>${t('Add machines and their recordings. Existing history stays unchanged.')}</p><label class="field">${t('Workshop archive')}<input name="archive" type="file" accept=".zip,application/zip"></label><details><summary>${t('Or paste a transfer code')}</summary><label class="field mt-16">${t('Transfer code')}<textarea name="transferCode" rows="3" maxlength="4194304" autocomplete="off" spellcheck="false"></textarea></label></details><div class="dialog-actions"><button class="btn" type="button" data-action="close-dialog">${t('Cancel')}</button><button class="btn primary" type="submit">${t('Import history')}</button></div></form>`);return;
   }
@@ -708,7 +707,7 @@ async function openEntry() {
   catch {showOverviewUnavailable();}
 }
 function showOverviewUnavailable() {
-  app.innerHTML=`<main class="pair-screen"><img src="/icon.svg" width="48" height="48" alt=""><h1 class="mt-20">${t('Workshop overview is unavailable')}</h1><button class="btn primary" data-action="reload">${t('Try again')}</button><div class="row wrap mt-20"><a class="text-link" href="/?view=pair">${t('Pair this device')}</a><a class="text-link" href="/?view=owner">${t('Owner sign in')}</a></div></main>`;
+  app.innerHTML=`<main class="pair-screen"><img src="/icon.svg" width="48" height="48" alt=""><h1 class="mt-20">${t('Workshop overview is unavailable')}</h1><button class="btn primary" data-action="reload">${t('Try again')}</button><div class="row wrap mt-20"><a class="text-link" href="/?view=pair">${t('Pair this device')}</a></div></main>`;
   localize(app);
 }
 

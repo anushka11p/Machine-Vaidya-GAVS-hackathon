@@ -16,6 +16,10 @@ from backend.store import Store
 from backend.domain import execute
 store = Store(sys.argv[1])
 execute(store, {'id':'seed','kind':'machine.create','payload':{'name':'Production loom','type':'Powerloom','mode':'standard','location':'Private address'}}, {'id':'owner','role':'owner'})
+with store.transaction() as db:
+    state=store.state(db)
+    state['incidents'].append({'id':'fixture-incident','machineId':state['machines'][0]['id'],'status':'detected','evidence':{},'plan':None})
+    store.save(db,state)
 `, database], {cwd:root,encoding:'utf8'});
 assert.equal(seed.status,0,seed.stderr);
 const base = 'https://localhost:8786';
@@ -41,9 +45,14 @@ async function run() {
   const page=await browser.newPage({ignoreHTTPSErrors:true});
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
-  await page.goto(base);
+  await page.goto(base+'/#overview');
   await page.getByRole('heading',{name:'Workshop overview'}).waitFor();
   assert.equal(new URL(page.url()).search,'');
+  const noPrompts = async (tab=page)=>{
+    assert.equal(await tab.locator('[data-action=owner-sign-in], a[href="/?view=owner"], input[type=password], dialog[open]').count(),0);
+    assert.doesNotMatch(await tab.locator('body').innerText(),/Owner sign in|Sign in to listen/);
+  };
+  await noPrompts();
   assert.equal(await page.locator('.floor-tile').count(),1);
   assert.match(await page.locator('.floor-tile').innerText(),/Machine 1/);
   assert.doesNotMatch(await page.locator('main').innerText(),/Private address|Production loom|sample workshop/i);
@@ -51,20 +60,17 @@ async function run() {
     await page.setViewportSize({width,height:900});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Overflow at '+width);
   }
-  await page.getByRole('link',{name:'Listen',exact:true}).click();
-  await page.getByRole('button',{name:'Sign in to listen'}).click();
-  const dialog=page.getByRole('dialog',{name:'Owner sign in'});
-  const password=dialog.locator('input[name="password"]');
-  assert.equal(await password.inputValue(),'');
-  await password.fill('typed-only');
-  await dialog.getByLabel('Show password').check();
-  assert.equal(await password.getAttribute('type'),'text');
-  await dialog.getByLabel('Show password').uncheck();
-  assert.equal(await password.getAttribute('type'),'password');
-  await dialog.getByRole('button',{name:'Close dialog'}).click();
+  for(const [hash,heading] of [['machines','Machines'],['machine/machine-1','Machine 1'],['plans','Repair plans'],['plans/repair-1','Repair plans'],['listen','Listening station'],['devices','Phones & sensors']]){
+    await page.evaluate(value=>{location.hash=value;},hash);
+    await page.locator('#app[data-route="'+hash+'"]').waitFor();
+    await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+    await noPrompts();
+    if(hash==='plans/repair-1')assert.equal(await page.locator('.repair-brief p').count(),2);
+  }
   await page.getByRole('link',{name:'Phones',exact:true}).click();
   await page.getByRole('link',{name:'Pair this device',exact:true}).click();
   await page.getByLabel('Pairing code',{exact:true}).waitFor();
+  await noPrompts();
   await page.getByRole('link',{name:'Back to workshop'}).click();
   await page.getByRole('heading',{name:'Workshop overview'}).waitFor();
   assert.equal(await page.locator('.floor-tile').count(),1);
@@ -78,6 +84,7 @@ async function run() {
     await retry.goto(base);
     await retry.getByRole('heading',{name:'Workshop overview is unavailable'}).waitFor({timeout:5000});
     await retry.getByRole('link',{name:'Pair this device',exact:true}).waitFor();
+    await noPrompts(retry);
     await retry.getByRole('button',{name:'Try again',exact:true}).click();
     await retry.getByRole('heading',{name:'Workshop overview',exact:true}).waitFor({timeout:5000});
     assert.equal(await retry.locator('dialog[open]').count(),0);
@@ -98,6 +105,11 @@ async function run() {
   await directPassword.waitFor({timeout:5000});
   assert.equal(new URL(direct.url()).searchParams.get('view'),'owner');
   assert.equal(overviewAttempts,0);
+  assert.equal(await directPassword.inputValue(),'');
+  await direct.getByLabel('Show password').check();
+  assert.equal(await directPassword.getAttribute('type'),'text');
+  await direct.getByLabel('Show password').uncheck();
+  assert.equal(await directPassword.getAttribute('type'),'password');
   await directPassword.fill('local-test-password-only');
   const signedIn=direct.waitForResponse(r=>r.url().endsWith('/api/login'));
   await direct.getByRole('button',{name:'Sign in',exact:true}).click();
