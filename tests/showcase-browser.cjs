@@ -2,12 +2,14 @@ const assert = require('node:assert/strict');
 const {spawn,spawnSync} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
+const https = require('node:https');
 const {chromium} = require('playwright');
 
 const root = path.resolve(__dirname, '..');
-const folder = fs.mkdtempSync(path.join(root, 'test-results', 'public-workshop-'));
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-public-workshop-'));
 const database = path.join(folder, 'workshop.sqlite3');
-const python = 'C:/Python313/python.exe';
+const python = process.env.PYTHON || (process.platform==='win32' ? 'C:/Python313/python.exe' : 'python3');
 const seed = spawnSync(python, ['-c', `
 import sys
 from backend.store import Store
@@ -16,8 +18,13 @@ store = Store(sys.argv[1])
 execute(store, {'id':'seed','kind':'machine.create','payload':{'name':'Production loom','type':'Powerloom','mode':'standard','location':'Private address'}}, {'id':'owner','role':'owner'})
 `, database], {cwd:root,encoding:'utf8'});
 assert.equal(seed.status,0,seed.stderr);
-const base = 'http://localhost:8786';
-const server = spawn(python, ['server.py','--port','8786'], {
+const base = 'https://localhost:8786';
+const tlsKey=path.join(folder,'test.key'),tlsCertificate=path.join(folder,'test.crt');
+const cert=spawnSync(process.env.OPENSSL || 'openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-keyout',tlsKey,'-out',tlsCertificate],{encoding:'utf8'});
+assert.equal(cert.status,0,cert.error?.message || cert.stderr);
+const server = spawn(python, ['-c',`import sys, uvicorn
+from backend.api import create_app
+uvicorn.run(create_app(),host='127.0.0.1',port=8786,ssl_keyfile=sys.argv[1],ssl_certfile=sys.argv[2],log_level='warning')`,tlsKey,tlsCertificate], {
   cwd:root,env:{...process.env,MV_ENV:'production',MV_STORAGE:'sqlite',
     MV_CONFIG_FILE:path.join(folder,'unused.env'),MV_DATABASE:database,
     MV_PUBLIC_URL:'https://workshop.example',MV_OWNER_PASSWORD:'local-test-password-only',AI_PROVIDER:'local'},
@@ -27,11 +34,11 @@ let browser;
 
 async function run() {
   for (let attempt=0;attempt<80;attempt++) {
-    try {if ((await fetch(base+'/api/health')).ok)break;}catch {}
+    if(await new Promise(resolve=>https.get(base+'/api/health',{rejectUnauthorized:false},response=>{response.resume();resolve(response.statusCode===200);}).on('error',()=>resolve(false))))break;
     await new Promise(resolve=>setTimeout(resolve,100));
   }
-  browser=await chromium.launch();
-  const page=await browser.newPage();
+  browser=await chromium.launch(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{});
+  const page=await browser.newPage({ignoreHTTPSErrors:true});
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.goto(base);
@@ -63,7 +70,24 @@ async function run() {
   assert.equal(await page.locator('.floor-tile').count(),1);
   assert.equal((await page.request.get(base+'/api/workshop')).status(),401);
   assert.equal((await page.request.post(base+'/api/commands',{data:{id:'test-denied',kind:'settings.language',payload:{language:'en'}}})).status(),401);
+  const direct=await browser.newPage({ignoreHTTPSErrors:true});
+  direct.on('pageerror',error=>errors.push(error.message));
+  let overviewAttempts=0;
+  await direct.route('**/api/overview',route=>{overviewAttempts++;return route.abort();});
+  await direct.goto(base+'/?view=owner');
+  const directPassword=direct.getByLabel('Owner password',{exact:true});
+  await directPassword.waitFor({timeout:5000});
+  assert.equal(new URL(direct.url()).searchParams.get('view'),'owner');
+  assert.equal(overviewAttempts,0);
+  await directPassword.fill('local-test-password-only');
+  const signedIn=direct.waitForResponse(r=>r.url().endsWith('/api/login'));
+  await direct.getByRole('button',{name:'Sign in',exact:true}).click();
+  assert.equal((await signedIn).status(),200);
+  await direct.getByRole('button',{name:'Log out',exact:true}).waitFor({timeout:5000});
+  assert.equal(new URL(direct.url()).search,'');
+  assert.equal(overviewAttempts,0);
+  await direct.close();
   assert.deepEqual(errors,[]);
-  console.log('PASS: live workshop landing, responsive layout, one-step owner sign-in, password visibility, phone pairing and guest write protection.');
+  console.log('PASS: HTTPS owner sign-in without an overview request, live landing, responsive layout, and phone pairing.');
 }
 run().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{await browser?.close();server.kill();});

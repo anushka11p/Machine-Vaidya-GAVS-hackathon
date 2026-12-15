@@ -13,7 +13,7 @@ const app=document.querySelector('#app'),dialog=document.querySelector('#dialog'
 const entryView=new URLSearchParams(location.search).get('view');
 const viewerMode=()=>state?.access?.role==='viewer';
 let state,connection=null,search='',filter='all',machineView=matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter='all',busy=false,saving=false,capture=null,captured=null,captureMachineId=null,captureUrl=null,stopTimer=null,toastTimer=null,swReady=false,captureGeneration=0,modalOpener=null;
-let hostedAccess=false,devicesRefreshing=false;
+let hostedAccess=false,devicesRefreshing=false,standaloneOwnerSignIn=false;
 let deviceLanguage='';
 try {deviceLanguage=localStorage.getItem('mv-language')||'';}catch {}
 const language=()=>deviceLanguage||state?.settings?.language||'en';
@@ -514,6 +514,7 @@ document.addEventListener('click',async event=>{
 document.addEventListener('submit',async event=>{
   const form=event.target.closest('[data-form]');if(!form) return;event.preventDefault();if(busy) return;
   if(!form.reportValidity()) return;
+  if(form.dataset.form==='owner-login') {const error=dialog.open?dialog.querySelector('#dialog-error'):document.querySelector('#auth-error');if(error)error.textContent='';}
   busy=true;const submit=form.querySelector('[type="submit"]');if(submit) submit.disabled=true;
   const fields=Object.fromEntries(new FormData(form));
   try {
@@ -528,7 +529,7 @@ document.addEventListener('submit',async event=>{
       const result=await(await api.request('/api/workshop/import',{method:'POST',headers:{'Content-Type':'application/zip'},body:archive,signal:AbortSignal.timeout(180000)})).json();
       await adopt(result.state);await closeDialog();location.hash='overview';render();toast('Workshop history imported.');return;
     } else if(form.dataset.form==='owner-login') {
-      await api.request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:fields.password})});form.reset();await closeDialog();location.reload();return;
+      await api.request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:fields.password})});form.reset();if(standaloneOwnerSignIn){location.replace('/#overview');return;}await closeDialog();location.reload();return;
     } else if(form.dataset.form==='pair') {
       await api.request('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});location.replace('/#overview');return;
     } else if(form.dataset.form==='machine') {
@@ -607,7 +608,7 @@ window.addEventListener('hashchange',async()=>{
   if(incidentId) document.getElementById('plan-'+incidentId)?.scrollIntoView({block:'start'});
   document.querySelector('#main')?.focus({preventScroll:true});
 });
-window.addEventListener('online',()=>{(viewerMode()?refreshOverview():reconnect()).catch(reportError);});
+window.addEventListener('online',()=>{if(!standaloneOwnerSignIn)(viewerMode()?refreshOverview():reconnect()).catch(reportError);});
 window.addEventListener('offline',()=>{connected=false;liveNeedsRecovery=!!liveSession;connection=null;render();});
 window.addEventListener('resize',()=>{
   const compact=matchMedia('(max-width:650px)').matches;
@@ -680,8 +681,11 @@ async function restoreLegacyAudio(shared) {
 
 function renderEntry() {
   setLanguage(language());
-  app.innerHTML=pairPage(language(),hostedAccess,entryView);
+  app.innerHTML=standaloneOwnerSignIn?
+    `<main class="pair-screen"><img src="/icon.svg" width="48" height="48" alt=""><h1 class="mt-20">${t('Owner sign in')}</h1>${ownerSignInForm()}<p class="form-error" id="auth-error" role="alert" tabindex="-1"></p><a class="text-link mt-16" href="/#overview">${t('Back to workshop')}</a></main>`:
+    pairPage(language(),hostedAccess,entryView);
   localize(app);
+  if(standaloneOwnerSignIn)app.querySelector('[autofocus]')?.focus();
 }
 
 async function refreshOverview() {
@@ -701,16 +705,20 @@ async function openEntry() {
   url.searchParams.delete('view');
   history.replaceState(null,'',url);
   await refreshOverview();
-  if(entryView==='owner') modal('Owner sign in',ownerSignInForm());
 }
 
 async function boot() {
   try {
+    if(entryView==='owner') {
+      standaloneOwnerSignIn=true;
+      renderEntry();
+      return;
+    }
     if(entryView==='pair') {
       await openEntry();
       return;
     }
-    if(entryView&&entryView!=='owner') {
+    if(entryView) {
       const url=new URL(location.href);
       url.searchParams.delete('view');
       history.replaceState(null,'',url);
