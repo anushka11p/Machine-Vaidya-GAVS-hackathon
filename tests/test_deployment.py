@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -118,3 +119,41 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(public['dailyChecks'],[{'machineId':'machine-1','mode':'standard','day':'2026-12-15','count':1}])
         for token in ['fixture-private-id','Private','fixture-private-incident','private-audio-key','rehearsal']:
             self.assertNotIn(token,response.text)
+
+
+    def test_pair_roles_expiry_single_use_and_generation_permissions(self):
+        guest=TestClient(self.app,base_url='https://factory.example',client=('203.0.113.12',1234))
+        operator=TestClient(self.app,base_url='https://factory.example',client=('203.0.113.13',1234))
+        paired_owner=TestClient(self.app,base_url='https://factory.example',client=('203.0.113.14',1234))
+        clients=[guest,operator,paired_owner]
+        def command(client, command_id, kind, payload):
+            return client.post('/api/commands',json={'id':command_id,'kind':kind,'payload':payload})
+        def redeem(client,code):
+            return client.post('/api/pair',json={'code':code,'name':'Fixture phone'})
+        try:
+            self.assertEqual(command(guest,'guest-pair','device.pair',{'role':'operator'}).status_code,401)
+            self.assertEqual(self.login().status_code,200)
+            start=time.time()
+            with patch('backend.domain.time.time',return_value=start), patch('backend.domain.secrets.randbelow',side_effect=[10012,12345,23456]):
+                created=[command(self.client,'issue-'+tag,'device.pair',{'role':role})
+                         for tag,role in [('operator','operator'),('owner','owner'),('expire','operator')]]
+            self.assertEqual([r.status_code for r in created],[200,200,200])
+            op,owner,expired=[r.json()['pairing'] for r in created]
+            self.assertEqual(len({row['code'] for row in (op,owner,expired)}),3)
+            self.assertTrue(op['code'].startswith('0'))
+            self.assertEqual(expired['expiresAt']-start,300)
+            with patch('backend.api.time.time',return_value=start+299):
+                self.assertEqual(redeem(operator,op['code']).status_code,200)
+                self.assertEqual(redeem(guest,op['code']).status_code,401)
+                self.assertEqual(redeem(paired_owner,owner['code']).status_code,200)
+            with patch('backend.api.time.time',return_value=start+300):
+                self.assertEqual(redeem(guest,expired['code']).status_code,401)
+            self.assertEqual(operator.get('/api/workshop').json()['access']['role'],'operator')
+            self.assertEqual(paired_owner.get('/api/workshop').json()['access']['role'],'owner')
+            self.assertEqual(command(operator,'operator-pair','device.pair',{'role':'owner'}).status_code,403)
+            self.assertEqual(operator.get('/api/devices').status_code,403)
+            uid=operator.get('/api/workshop').json()['access']['id']
+            self.assertEqual(command(self.client,'revoke-op','device.revoke',{'id':uid}).status_code,200)
+            self.assertEqual(operator.get('/api/workshop').status_code,401)
+        finally:
+            for client in clients:client.close()

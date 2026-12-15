@@ -67,9 +67,13 @@ async function run() {
     await noPrompts();
     if(hash==='plans/repair-1')assert.equal(await page.locator('.repair-brief p').count(),2);
   }
+  const guidance='Ask the workshop owner to open Phones and select Generate pairing code.';
   await page.getByRole('link',{name:'Phones',exact:true}).click();
+  await page.getByText(guidance,{exact:true}).waitFor({timeout:5000});
+  assert.equal(await page.getByRole('button',{name:'Generate pairing code',exact:true}).count(),0);
   await page.getByRole('link',{name:'Pair this device',exact:true}).click();
   await page.getByLabel('Pairing code',{exact:true}).waitFor();
+  await page.getByText(guidance,{exact:true}).waitFor({timeout:5000});
   await noPrompts();
   await page.getByRole('link',{name:'Back to workshop'}).click();
   await page.getByRole('heading',{name:'Workshop overview'}).waitFor();
@@ -100,7 +104,7 @@ async function run() {
   direct.on('pageerror',error=>errors.push(error.message));
   let overviewAttempts=0;
   await direct.route('**/api/overview',route=>{overviewAttempts++;return route.abort();});
-  await direct.goto(base+'/?view=owner');
+  await direct.goto(base+'/?view=owner#devices');
   const directPassword=direct.getByLabel('Owner password',{exact:true});
   await directPassword.waitFor({timeout:5000});
   assert.equal(new URL(direct.url()).searchParams.get('view'),'owner');
@@ -116,10 +120,20 @@ async function run() {
   assert.equal((await signedIn).status(),200);
   await direct.getByRole('button',{name:'Log out',exact:true}).waitFor({timeout:5000});
   assert.equal(new URL(direct.url()).search,'');
+  assert.equal(new URL(direct.url()).hash,'#devices');
   assert.equal(overviewAttempts,0);
-  const pairedCode=await direct.request.post(base+'/api/commands',{data:{id:'judge-mobile-pair',kind:'device.pair',payload:{role:'operator'}}});
+  const expectedLink='https://workshop.example/?view=pair';
+  await direct.locator('.phone-address a[href="'+expectedLink+'"]').waitFor({timeout:5000});
+  await direct.getByLabel('Phone access',{exact:true}).selectOption('operator');
+  const pairedCodeResponse=direct.waitForResponse(response=>response.url().endsWith('/api/commands')&&response.request().postDataJSON()?.kind==='device.pair');
+  await direct.getByRole('button',{name:'Generate pairing code',exact:true}).click();
+  const pairedCode=await pairedCodeResponse;
   assert.equal(pairedCode.status(),200);
   const {pairing}=await pairedCode.json();
+  const codeDialog=direct.getByRole('dialog',{name:'Pair your phone'});
+  await codeDialog.locator('a[href="'+expectedLink+'"]').waitFor({timeout:5000});
+  assert.ok((await codeDialog.locator('.pair-code').innerText())===pairing.code,'Code shown to owner');
+  assert.equal(pairing.role,'operator');
   const phone=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:390,height:840},isMobile:true,hasTouch:true});
   phone.on('pageerror',error=>errors.push(error.message));
   await phone.goto(base+'/?view=pair');

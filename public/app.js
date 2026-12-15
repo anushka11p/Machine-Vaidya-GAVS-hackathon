@@ -5,7 +5,7 @@ import { loadState, getAudio } from './storage.js';
 import * as api from './client.js';
 import { listen } from './live.js';
 import { requestLocalAdvice } from './agents.js';
-import { livePage,devicesPage,pairPage,outboxPage,ownerSignInForm } from './product-ui.js';
+import { livePage,devicesPage,pairPage,outboxPage,ownerSignInForm,phonePairAddress } from './product-ui.js';
 import { decodeFile, startCapture } from './audio.js';
 import { renderWorkshop, escapeHtml as e, icon } from './ui.js';
 
@@ -56,7 +56,7 @@ function render() {
   const selected=liveSelected||route.split('/')[1]||state.machines[0]?.id;
   const readOnly=viewerMode();
   app.innerHTML=renderWorkshop({...state,settings:{...state.settings,language:language()}},{route,connection,search,filter,machineView:matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter,swReady,connected,pendingCount,readOnly,
-    productContent:route.startsWith('listen')?livePage(state,{selected,running:!!liveSession,starting:liveBusy,message:liveMessage,latest:liveLatest,count:liveCount,started:liveStarted,connected,phase:livePhase,readOnly}):route==='devices'?readOnly?`<div class="page-heading"><div><h1>${t('Phones & sensors')}</h1><p>${t('Get a pairing code from the workshop owner.')}</p></div><a class="btn primary" href="/?view=pair">${t('Pair this device')}</a></div>`:devicesPage(deviceInfo,connected):route==='outbox'&&!readOnly?outboxPage(outbox,state):null});
+    productContent:route.startsWith('listen')?livePage(state,{selected,running:!!liveSession,starting:liveBusy,message:liveMessage,latest:liveLatest,count:liveCount,started:liveStarted,connected,phase:livePhase,readOnly}):route==='devices'?readOnly?`<div class="page-heading"><div><h1>${t('Phones & sensors')}</h1><p>${t('Ask the workshop owner to open Phones and select Generate pairing code.')}</p></div><a class="btn primary" href="/?view=pair">${t('Pair this device')}</a></div>`:devicesPage(deviceInfo,connected):route==='outbox'&&!readOnly?outboxPage(outbox,state):null});
   if(readOnly) {
     for(const control of app.querySelectorAll('[data-action], form, .plan-actions')) {
       if(control.dataset.action!=='clear-filters')control.remove();
@@ -396,7 +396,8 @@ async function handleAction(button) {
   if(action==='refresh-devices') {await refreshDevices();render();return;}
   if(action==='pair-code') {
     const result=await mutate('device.pair',{role:document.querySelector('#pair-role')?.value||'owner'});
-    modal('Pair your phone',`<p>Enter this single-use code on your phone within five minutes.</p><div class="pair-code">${e(result.pairing.code)}</div><p class="muted">${t(result.pairing.role==='owner'?'Owner':'Operator')} · ${t('Open the phone address shown under Phones.')}</p><button class="btn primary" data-action="close-dialog">Done</button>`);return;
+    const address=phonePairAddress(deviceInfo);
+    modal('Pair your phone',`<p>Enter this single-use code on your phone within five minutes.</p><div class="pair-code">${e(result.pairing.code)}</div><p class="muted">${t(result.pairing.role==='owner'?'Owner':'Operator')} · ${t('Open the phone address shown under Phones.')}</p>${address?`<p><a class="text-link" translate="no" href="${e(address)}" target="_blank" rel="noopener">${e(address)}</a></p>`:''}<button class="btn primary" data-action="close-dialog">Done</button>`);return;
   }
   if(action==='revoke-device') {await mutate('device.revoke',{id});await refreshDevices();render();toast('Device access revoked. Its live sessions have ended.');return;}
   if(action==='voice-report') {
@@ -528,7 +529,7 @@ document.addEventListener('submit',async event=>{
       const result=await(await api.request('/api/workshop/import',{method:'POST',headers:{'Content-Type':'application/zip'},body:archive,signal:AbortSignal.timeout(180000)})).json();
       await adopt(result.state);await closeDialog();location.hash='overview';render();toast('Workshop history imported.');return;
     } else if(form.dataset.form==='owner-login') {
-      await api.request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:fields.password})});form.reset();if(standaloneOwnerSignIn){location.replace('/#overview');return;}await closeDialog();location.reload();return;
+      await api.request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:fields.password})});form.reset();if(standaloneOwnerSignIn){location.replace(location.hash==='#devices'?'/#devices':'/#overview');return;}await closeDialog();location.reload();return;
     } else if(form.dataset.form==='pair') {
       await api.request('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});location.replace('/#overview');return;
     } else if(form.dataset.form==='machine') {
