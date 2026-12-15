@@ -1,5 +1,10 @@
 // Owner actions and their feedback, shared by dialogs and asynchronous updates.
 export default [
+['Or paste a transfer code','या ट्रांसफ़र कोड पेस्ट करें','ಅಥವಾ ವರ್ಗಾವಣೆ ಕೋಡ್ ಪೇಸ್ಟ್ ಮಾಡಿ'],
+['Transfer code','ट्रांसफ़र कोड','ವರ್ಗಾವಣೆ ಕೋಡ್'],
+['Importing history…','रिकॉर्ड आयात हो रहे हैं…','ದಾಖಲೆ ಆಮದು ಮಾಡಲಾಗುತ್ತಿದೆ…'],
+['The transfer code is invalid. Copy it again or choose the archive file.','ट्रांसफ़र कोड सही नहीं है। फिर से कॉपी करें या रिकॉर्ड फ़ाइल चुनें।','ವರ್ಗಾವಣೆ ಕೋಡ್ ಸರಿಯಾಗಿಲ್ಲ. ಮತ್ತೆ ನಕಲಿಸಿ ಅಥವಾ ದಾಖಲೆ ಫೈಲ್ ಆಯ್ಕೆಮಾಡಿ.'],
+
 ['Daily checks start after three normal recordings.','तीन सामान्य रिकॉर्डिंग के बाद रोज़ की जाँच शुरू होगी।','ಮೂರು ಸಾಮಾನ್ಯ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳ ನಂತರ ದೈನಂದಿನ ಪರೀಕ್ಷೆ ಆರಂಭವಾಗುತ್ತದೆ.'],
 ['Import history','रिकॉर्ड आयात करें','ದಾಖಲೆ ಆಮದು ಮಾಡಿ'],
 ['Workshop archive','कारखाने की रिकॉर्ड फ़ाइल','ಕಾರ್ಯಾಗಾರದ ದಾಖಲೆ ಫೈಲ್'],

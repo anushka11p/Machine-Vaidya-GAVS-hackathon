@@ -344,7 +344,7 @@ async function stopLive(message='Listening stopped. Saved readings remain in you
 async function handleAction(button) {
   const action=button.dataset.action,id=button.dataset.id;
   if(action==='import-workshop') {
-    modal('Import history',`<form class="stack" data-form="import-workshop"><p>${t('Add machines and their recordings. Existing history stays unchanged.')}</p><label class="field">${t('Workshop archive')}<input name="archive" type="file" accept=".zip,application/zip" required></label><div class="dialog-actions"><button class="btn" type="button" data-action="close-dialog">${t('Cancel')}</button><button class="btn primary" type="submit">${t('Import history')}</button></div></form>`);return;
+    modal('Import history',`<form class="stack" data-form="import-workshop"><p>${t('Add machines and their recordings. Existing history stays unchanged.')}</p><label class="field">${t('Workshop archive')}<input name="archive" type="file" accept=".zip,application/zip"></label><details><summary>${t('Or paste a transfer code')}</summary><label class="field mt-16">${t('Transfer code')}<textarea name="transferCode" rows="3" maxlength="4194304" autocomplete="off" spellcheck="false"></textarea></label></details><div class="dialog-actions"><button class="btn" type="button" data-action="close-dialog">${t('Cancel')}</button><button class="btn primary" type="submit">${t('Import history')}</button></div></form>`);return;
   }
   if(action==='local-login') {await api.request('/api/local-login',{method:'POST'});location.reload();return;}
   if(action==='logout') {
@@ -508,8 +508,14 @@ document.addEventListener('submit',async event=>{
   const fields=Object.fromEntries(new FormData(form));
   try {
     if(form.dataset.form==='import-workshop') {
-      const file=form.elements.archive.files[0];if(!file)throw new Error('Choose a workshop archive.');
-      const result=await(await api.request('/api/workshop/import',{method:'POST',headers:{'Content-Type':'application/zip'},body:file,signal:AbortSignal.timeout(180000)})).json();
+      let archive=form.elements.archive.files[0];
+      if(!archive&&fields.transferCode?.trim()) {
+        try {archive=new Blob([Uint8Array.from(atob(fields.transferCode.replace(/\s/g,'')),char=>char.charCodeAt(0))],{type:'application/zip'});}
+        catch {throw new Error('The transfer code is invalid. Copy it again or choose the archive file.');}
+      }
+      if(!archive)throw new Error('Choose a workshop archive.');
+      if(submit)submit.textContent=t('Importing history…');
+      const result=await(await api.request('/api/workshop/import',{method:'POST',headers:{'Content-Type':'application/zip'},body:archive,signal:AbortSignal.timeout(180000)})).json();
       await adopt(result.state);await closeDialog();location.hash='overview';render();toast('Workshop history imported.');return;
     } else if(form.dataset.form==='owner-login') {
       await api.request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:fields.password})});form.reset();location.reload();return;
@@ -535,7 +541,7 @@ document.addEventListener('submit',async event=>{
     } else if(form.dataset.form==='service') {
       await mutate('service.confirm',fields,form);toast('Confirmed service recorded. No external message was sent.');
     }
-  } catch(error) {reportError(error);} finally {busy=false;if(submit) submit.disabled=false;}
+  } catch(error) {reportError(error);} finally {busy=false;if(submit){submit.disabled=false;if(form.dataset.form==='import-workshop')submit.textContent=t('Import history');}}
 });
 document.addEventListener('change',async event=>{
   const target=event.target;
