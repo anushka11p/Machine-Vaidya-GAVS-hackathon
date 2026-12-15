@@ -10,10 +10,8 @@ import { decodeFile, startCapture } from './audio.js';
 import { renderWorkshop, escapeHtml as e, icon } from './ui.js';
 
 const app=document.querySelector('#app'),dialog=document.querySelector('#dialog');
-const {entryView,demoMode}=api;
-const demoPair=demoMode&&entryView==='demo-pair';
-const pairEntry=entryView==='pair'||demoPair;
-const viewerMode=()=>state?.access?.role==='viewer';
+const {entryView}=api;
+const pairEntry=entryView==='pair';
 let state,connection=null,search='',filter='all',machineView=matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter='all',busy=false,saving=false,capture=null,captured=null,captureMachineId=null,captureUrl=null,stopTimer=null,toastTimer=null,swReady=false,captureGeneration=0,modalOpener=null;
 let hostedAccess=api.hosted,devicesRefreshing=false;
 let deviceLanguage='';
@@ -56,17 +54,11 @@ function render() {
   if(location.hash!=='#'+route)history.replaceState(null,'','#'+route);
   const openDetails=app.dataset.route===route?[...app.querySelectorAll('details')].map(detail=>detail.open):[];
   const selected=liveSelected||route.split('/')[1]||state.machines[0]?.id;
-  const readOnly=viewerMode();
   const pairRole=app.querySelector('#pair-role')?.value;
-  app.innerHTML=renderWorkshop({...state,settings:{...state.settings,language:language()}},{route,connection,search,filter,machineView:matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter,swReady,connected,pendingCount,readOnly,demoMode,
-    productContent:route.startsWith('listen')?livePage(state,{selected,running:!!liveSession,starting:liveBusy,message:liveMessage,latest:liveLatest,count:liveCount,started:liveStarted,connected,phase:livePhase,readOnly}):route==='devices'?readOnly?`<div class="page-heading"><div><h1>${t('Phones & sensors')}</h1><p>${t('Get a pairing code from the workshop owner.')}</p></div><a class="btn primary" href="/?view=pair">${t('Pair this device')}</a></div>`:devicesPage(deviceInfo,connected):route==='outbox'&&!readOnly?outboxPage(outbox,state):null});
+  app.innerHTML=renderWorkshop({...state,settings:{...state.settings,language:language()}},{route,connection,search,filter,machineView:matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter,swReady,connected,pendingCount,
+    productContent:route.startsWith('listen')?livePage(state,{selected,running:!!liveSession,starting:liveBusy,message:liveMessage,latest:liveLatest,count:liveCount,started:liveStarted,connected,phase:livePhase}):route==='devices'?devicesPage(deviceInfo,connected):route==='outbox'?outboxPage(outbox,state):null});
   const pairRoleSelect=app.querySelector('#pair-role');
   if(pairRoleSelect&&pairRole)pairRoleSelect.value=pairRole;
-  if(readOnly) {
-    for(const control of app.querySelectorAll('[data-action], form, .plan-actions')) {
-      if(!['owner-sign-in','clear-filters'].includes(control.dataset.action))control.remove();
-    }
-  }
   if((liveSession||liveBusy)&&!route.startsWith('listen')) app.querySelector('main').insertAdjacentHTML('afterbegin',`<div class="sync-strip live-banner"><a class="text-link" href="#listen/${liveSelected}">${t(!liveSession?'Requesting microphone access…':livePhase==='calibrate'?'Learning normal':'Listening continues.')}</a><button class="btn" data-action="live-stop">${icon('close')}${t('Stop listening')}</button></div>`);
   if(!liveSession&&!liveBusy&&route.startsWith('listen')) {
     const station=app.querySelector('.listening-console'),anchor=station?.querySelector('.console-select');
@@ -536,12 +528,12 @@ document.addEventListener('submit',async event=>{
       const result=await(await api.request('/api/workshop/import',{method:'POST',headers:{'Content-Type':'application/zip'},body:archive,signal:AbortSignal.timeout(180000)})).json();
       await adopt(result.state);await closeDialog();location.hash='overview';render();toast('Workshop history imported.');return;
     } else if(form.dataset.form==='owner-login') {
-      await api.request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:fields.password})});form.reset();await closeDialog();location.replace('/?view=workshop'+(location.hash||'#overview'));return;
+      await api.request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:fields.password})});form.reset();
+      if(location.search)location.replace('/'+(location.hash||'#overview'));else location.reload();
+      return;
     } else if(form.dataset.form==='pair') {
-      const workshop=new URLSearchParams(location.search).get('workshop');
-      const pairPath=demoPair?'/api/pair?'+new URLSearchParams({workshop:workshop||''}):'/api/pair';
-      await api.request(pairPath,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});
-      location.replace(hostedAccess&&!demoPair?'/?view=workshop#overview':'/#overview');return;
+      await api.request('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});
+      location.replace('/#overview');return;
     } else if(form.dataset.form==='machine') {
       const result=await mutate('machine.create',fields);
       await closeDialog();location.hash='machine/'+result.machine.id;toast('Machine added to the server. Start with confirmed normal recordings.');
@@ -580,7 +572,7 @@ document.addEventListener('change',async event=>{
       setLanguage(deviceLanguage);
       if(!state){renderEntry();return;}
       render();
-      if(!viewerMode()&&connected&&state.access?.role!=='operator')await mutate('settings.language',{language:deviceLanguage});
+      if(connected&&state.access?.role!=='operator')await mutate('settings.language',{language:deviceLanguage});
       document.querySelector(`#${target.id}`)?.focus();return;
     }
     if(target.id==='machine-filter') {filter=target.value;render();document.querySelector('#machine-filter')?.focus();return;}
@@ -610,8 +602,8 @@ dialog.addEventListener('cancel',event=>{event.preventDefault();if(saving) toast
 window.addEventListener('hashchange',async()=>{
   if(location.hash==='#main') {document.querySelector('#main')?.focus();return;}
   if(dialog.open) await closeDialog();
-  if(!viewerMode()&&location.hash==='#devices') await refreshDevices();
-  if(!viewerMode()&&location.hash==='#outbox') outbox=await api.pendingPulses();
+  if(location.hash==='#devices') await refreshDevices();
+  if(location.hash==='#outbox') outbox=await api.pendingPulses();
   if(location.hash.startsWith('#listen/')&&!liveSession) liveSelected=location.hash.split('/')[1];
   render();window.scrollTo(0,0);
   const incidentId=location.hash.startsWith('#plans/')?location.hash.split('/')[1]:null;
@@ -630,15 +622,14 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pagehide',()=>{
     if(liveSession&&!liveSession.localOnly) {
-    navigator.sendBeacon(api.apiPath('/api/commands'),new Blob([JSON.stringify({id:crypto.randomUUID(),kind:'live.stop',payload:{id:liveSession.id}})],{type:'application/json'}));
+    navigator.sendBeacon('/api/commands',new Blob([JSON.stringify({id:crypto.randomUUID(),kind:'live.stop',payload:{id:liveSession.id}})],{type:'application/json'}));
     liveCapture?.stop();
   }
 });
 
 function watchWorkshop() {
-  if(demoMode)return;
   if(eventSource) eventSource.close();
-  eventSource=new EventSource(api.apiPath('/api/events'));
+  eventSource=new EventSource('/api/events');
   eventSource.addEventListener('workshop',async event=>{
     const revision=JSON.parse(event.data).revision;
     pendingRevision=Math.max(pendingRevision,revision);scheduleRefresh();
@@ -670,20 +661,14 @@ function scheduleRefresh(force=false) {
   refreshTimer=setTimeout(async()=>{
     if(busy||saving||syncing){scheduleRefresh(force);return;}
     try {await adopt(await api.workshop());if(pendingRevision<=(state?.revision??0))pendingRevision=0;else scheduleRefresh();}
-    catch(error){if(error.status===401){eventSource?.close();if(liveCapture)await stopLive('Device access ended.');state=null;connected=false;await api.clearCachedState();if(demoMode)showDemoUnavailable(error.message);else await openEntry();}else{connected=false;render();}}
+    catch(error){if(error.status===401){eventSource?.close();if(liveCapture)await stopLive('Device access ended.');state=null;connected=false;await api.clearCachedState();renderEntry();}else{connected=false;render();}}
   },300);
 }
 // Some hosting proxies interrupt event streams while ordinary requests still work.
 // Confirm reachability with HTTP and poll at a bounded rate until streaming returns.
-setInterval(()=>{if(state&&!document.hidden&&(demoMode||eventSource&&eventSource.readyState!==EventSource.OPEN))scheduleRefresh(true);},10000);
+setInterval(()=>{if(state&&!document.hidden&&eventSource&&eventSource.readyState!==EventSource.OPEN)scheduleRefresh(true);},10000);
 async function reconnect() {
   const shared=await api.workshop();
-  if(demoMode&&state?.settings?.demoSession!==shared.settings.demoSession) {
-    await api.clearPending();
-    await api.cacheState(shared);
-    location.reload();
-    return;
-  }
   if((!connected||liveNeedsRecovery)&&liveSession)await restoreLiveSession();
   await adopt(shared);await refreshConnection();await syncPending().catch(()=>{});watchWorkshop();
   if(location.hash==='#devices') await refreshDevices();render();
@@ -699,27 +684,18 @@ async function restoreLegacyAudio(shared) {
 function renderEntry() {
   setLanguage(language());
   app.innerHTML=hostedAccess&&!pairEntry?
-    `<main class="pair-screen"><img src="/icon.svg" width="48" height="48" alt=""><h1 class="mt-20">${t('Owner sign in')}</h1>${ownerSignInForm()}<p class="form-error" id="auth-error" role="alert" tabindex="-1"></p><a class="text-link mt-16" href="/#overview">${t('Back to workshop')}</a></main>`:
+    `<main class="pair-screen"><img src="/icon.svg" width="48" height="48" alt=""><h1 class="mt-20">${t('Owner sign in')}</h1>${ownerSignInForm()}<p class="form-error" id="auth-error" role="alert" tabindex="-1"></p><a class="text-link mt-16" href="/?view=pair">${t('Pair this device')}</a></main>`:
     pairPage(language(),hostedAccess,entryView);
   localize(app);
   if(hostedAccess&&!pairEntry)app.querySelector('[autofocus]')?.focus();
-}
-
-async function openEntry() {
-  renderEntry();
-}
-
-function showDemoUnavailable(message='') {
-  app.innerHTML=`<main class="pair-screen"><h1>${t('Workshop overview is unavailable')}</h1>${message?`<p>${e(t(message))}</p>`:''}<button class="btn primary" data-action="reload">${t('Try again')}</button></main>`;
 }
 
 async function boot() {
   try {
     if(pairEntry) {
       // Connection metadata controls help links, not whether a phone can enter its code.
-      if(!demoPair)hostedAccess=null;
+      hostedAccess=null;
       renderEntry();
-      if(demoPair)return;
       api.request('/api/access').then(response=>response.json()).then(access=>{
         if(typeof access?.hosted!=='boolean')return;
         hostedAccess=access.hosted;
@@ -737,22 +713,18 @@ async function boot() {
     try {
       let shared=await api.workshop();
       try {pendingCount=(await api.pendingPulses()).length;cache=await api.cachedState();}catch {}
-      if(demoMode&&cache?.settings?.demoSession!==shared.settings.demoSession) {
-        await api.clearPending().catch(()=>{});
-        pendingCount=0;
-      }
-      if(!demoMode&&!shared.machines.length) {
+      if(!hostedAccess&&!shared.machines.length) {
         const legacy=await loadState();
         if(legacy?.machines?.length) {const imported=await api.command('legacy.import',{state:legacy});shared=imported.state;}
       }
       await adopt(shared);await refreshConnection();await syncPending().catch(()=>{});watchWorkshop();
-      if(!demoMode)restoreLegacyAudio(shared).catch(error=>toast('History is available. Some legacy audio still needs transfer from this browser: '+error.message));
+      restoreLegacyAudio(shared).catch(error=>toast('History is available. Some legacy audio still needs transfer from this browser: '+error.message));
       if(location.hash==='#devices') await refreshDevices();render();
     } catch(error) {
       if(error.status===401) {
         state=null;
-        if(demoMode){await api.clearCachedState().catch(()=>{});showDemoUnavailable(error.message);}
-        else await openEntry();
+        await api.clearCachedState().catch(()=>{});
+        renderEntry();
         return;
       }
       if(!cache) {try {cache=await api.cachedState();pendingCount=(await api.pendingPulses()).length;}catch {}}
@@ -764,10 +736,6 @@ async function boot() {
       catch {toast('Offline app caching is unavailable. Keep the local server running.');}
     }
   } catch(error) {
-    if(demoMode) {
-      showDemoUnavailable(error.message);
-      return;
-    }
     app.innerHTML=`<div class="boot"><img src="/icon.svg" width="60" height="60" alt=""><h1>Let’s reopen your workshop.</h1><p>${e(error.message)}</p><p class="small">Allow browser storage, then reload. Existing data has not been reset.</p><button class="btn primary" data-action="reload">Reload app</button></div>`;
   }
 }

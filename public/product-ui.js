@@ -9,12 +9,6 @@ const panel=(title,body,subtitle='')=>`<section class="panel"><div class="panel-
 
 export function livePage(state,ui) {
   const machines=state.machines.filter(m=>!m.demo),selected=machines.find(m=>m.id===ui.selected)||machines[0];
-  if(ui.readOnly) {
-    const title=t('Listening station');
-    const choices=machines.map(machine=>`<option value="${e(machine.id)}" ${machine.id===selected?.id?'selected':''}>${e(machine.name)}</option>`).join('');
-    const picker=selected?`<label class="field">${t('Machine')}<select id="live-machine">${choices}</select></label><p>${t(statusFor(state,selected.id).label)}</p>`:'';
-    return heading('',title,'')+panel(t('Machine status'),`<div class="stack">${picker}</div>`);
-  }
   const ready=selected&&!!baselineFor(state,selected),features=ui.latest?.features,result=ui.latest?.result,learning=ui.running&&ui.phase==='calibrate';
   const normalCount=selected?state.recordings.filter(r=>r.machineId===selected.id&&r.mode===selected.mode&&r.kind==='baseline').length:0;
   const path=features?.waveform?.map((value,index)=>`${index?'L':'M'}${index*8},${80-Math.min(65,value*220)}`).join(' ')||'';
@@ -34,11 +28,7 @@ export function livePage(state,ui) {
 }
 
 export function phonePairAddress(info) {
-  if(!info?.publicUrl)return info?.mobile?.url;
-  const url=new URL('/',info.publicUrl);
-  url.searchParams.set('view',info.demoPairingId?'demo-pair':'pair');
-  if(info.demoPairingId)url.searchParams.set('workshop',info.demoPairingId);
-  return url.href;
+  return info?.publicUrl?new URL('/?view=pair',info.publicUrl).href:info?.mobile?.url;
 }
 
 export function devicesPage(info,connected) {

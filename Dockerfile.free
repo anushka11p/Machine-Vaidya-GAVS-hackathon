@@ -16,7 +16,6 @@ RUN python scripts/setup_free_speech.py
 ENV HF_HUB_OFFLINE=1
 COPY backend backend
 COPY public public
-COPY scripts/prepare_submission.py scripts/prepare_submission.py
 COPY server.py ./
 RUN useradd --create-home --uid 10001 machinevaidya && mkdir -p /data /app/data \
     && chown -R machinevaidya:machinevaidya /data /app/data

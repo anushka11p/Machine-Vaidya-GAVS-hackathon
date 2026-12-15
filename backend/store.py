@@ -14,9 +14,8 @@ class ClosingConnection(sqlite3.Connection):
 
 
 class Store:
-    def __init__(self,path,remote_url=None,auth_token=None,max_bytes=None):
+    def __init__(self,path,remote_url=None,auth_token=None):
         self.path=Path(path); self.path.parent.mkdir(parents=True,exist_ok=True)
-        self.max_bytes=max_bytes
         self.remote=None
         if remote_url:
             from .remote_db import RemoteDatabase
@@ -64,9 +63,6 @@ class Store:
     def connect(self):
         if self.remote:return self.remote.connect()
         db=sqlite3.connect(self.path,timeout=15,factory=ClosingConnection)
-        if self.max_bytes:
-            page_size=db.execute('PRAGMA page_size').fetchone()[0]
-            db.execute(f'PRAGMA max_page_count={self.max_bytes // page_size}')
         db.snapshot={};db.row_factory=sqlite3.Row;db.execute('PRAGMA foreign_keys=ON')
         return db
 

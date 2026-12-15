@@ -1,13 +1,10 @@
 // The API owns mutations; this database is an offline cache and durable audio outbox.
 export const hosted = typeof document !== 'undefined' && document.documentElement.hasAttribute('data-hosted');
 export const entryView = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('view');
-export const demoMode = hosted && !['owner','workshop','pair'].includes(entryView);
-export const apiPath = path => demoMode ? '/demo'+path : path;
-
 let dbPromise;
 function database() {
   return dbPromise??=new Promise((resolve,reject)=>{
-    const request=indexedDB.open(demoMode?'machine-vaidya-demo':'machine-vaidya-sync',1);
+    const request=indexedDB.open('machine-vaidya-sync',1);
     request.onupgradeneeded=()=>{request.result.createObjectStore('cache');request.result.createObjectStore('pulses',{keyPath:'id'});};
     request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(new Error('Offline storage is unavailable.'));
   });
@@ -29,14 +26,13 @@ export async function queuePulse(pulse) {
   return storeValue('pulses','put',{...pulse,queuedAt:pulse.queuedAt||new Date().toISOString()});
 }
 export const removePending=id=>storeValue('pulses','delete',id);
-export const clearPending=()=>storeValue('pulses','clear');
 
 export async function request(path,options={},retried=false) {
   let response;
-  try {response=await fetch(apiPath(path),{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(30000),...options});}
+  try {response=await fetch(path,{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(30000),...options});}
   catch {const error=new Error('Workshop server is unreachable. Check Wi-Fi and keep the desktop server running.');error.network=true;throw error;}
   if(!response.ok) {
-    if(response.status===401&&!demoMode&&!retried&&path!=='/api/workshop'&&['localhost','127.0.0.1','[::1]'].includes(location.hostname)) {
+    if(response.status===401&&!retried&&path!=='/api/workshop'&&['localhost','127.0.0.1','[::1]'].includes(location.hostname)) {
       const session=await fetch('/api/workshop',{cache:'no-store',credentials:'same-origin'}).catch(()=>null);
       if(session?.ok) return request(path,options,true);
     }

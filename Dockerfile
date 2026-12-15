@@ -14,7 +14,6 @@ COPY scripts/setup_local_speech.py scripts/setup_local_speech.py
 RUN python scripts/setup_local_speech.py
 COPY backend backend
 COPY public public
-COPY scripts/prepare_submission.py scripts/prepare_submission.py
 COPY server.py ./
 RUN useradd --create-home --uid 10001 machinevaidya && mkdir -p /data \
     && chown -R machinevaidya:machinevaidya /data /app/data

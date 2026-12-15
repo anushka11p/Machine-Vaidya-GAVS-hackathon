@@ -3,9 +3,8 @@ import ipaddress
 import json
 import os
 import secrets
-import sqlite3
 import time
-from datetime import date,datetime,timezone
+from datetime import datetime,timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -15,7 +14,7 @@ from fastapi.responses import JSONResponse,Response,FileResponse,StreamingRespon
 from pydantic import BaseModel,Field,ConfigDict
 
 from .store import Store,Conflict,fingerprint
-from .domain import execute,add_pulse,uid,stamp,find,event,MODES,TYPES
+from .domain import execute,add_pulse,uid,stamp,find,event
 from .signals import analyze_wav
 from .connections import read_config,configuration_status,verify_connection,config_fingerprint,ProviderFailure
 
@@ -58,11 +57,10 @@ class Pair(BaseModel):
     name:str=Field(min_length=1,max_length=80)
 
 
-def create_app(db_path=None,config_path=None,*,demo_config=None):
-    demo=demo_config is not None
+def create_app(db_path=None,config_path=None):
     app=FastAPI(title='Machine Vaidya',version='0.2.0',docs_url='/api/docs',redoc_url=None,openapi_url='/api/openapi.json')
     config_file=Path(config_path or os.environ.get('MV_CONFIG_FILE',str(ROOT/'.env')))
-    def provider_config():return demo_config if demo else read_config(config_file)
+    def provider_config():return read_config(config_file)
     deployment=provider_config();production=deployment.get('MV_ENV')=='production'
     storage=deployment.get('MV_STORAGE','sqlite')
     if storage not in ['sqlite','libsql']:raise ValueError('Choose sqlite or libsql for MV_STORAGE.')
@@ -72,7 +70,7 @@ def create_app(db_path=None,config_path=None,*,demo_config=None):
     public=urlsplit(public_url)
     if production and (public.scheme!='https' or not public.hostname or public.username or public.password or public.path not in ['','/'] or public.query or public.fragment):raise ValueError('Production requires MV_PUBLIC_URL (or RENDER_EXTERNAL_URL) with the public HTTPS origin.')
     if production and len(deployment.get('MV_OWNER_PASSWORD',''))<16:raise ValueError('Production requires an owner password of at least 16 characters.')
-    store=Store(db_path or os.environ.get('MV_DATABASE',str(ROOT/'data'/'workshop.sqlite3')),remote_url=deployment.get('TURSO_DATABASE_URL') if remote else None,auth_token=deployment.get('TURSO_AUTH_TOKEN'),max_bytes=40*1024*1024 if demo else None)
+    store=Store(db_path or os.environ.get('MV_DATABASE',str(ROOT/'data'/'workshop.sqlite3')),remote_url=deployment.get('TURSO_DATABASE_URL') if remote else None,auth_token=deployment.get('TURSO_AUTH_TOKEN'))
     app.state.store=store
     login_attempts={}
     provider_attempts={}
@@ -97,17 +95,16 @@ def create_app(db_path=None,config_path=None,*,demo_config=None):
     @app.middleware('http')
     async def boundaries(request,call_next):
         host=request.url.hostname or ''
-        allowed=host in ['localhost','127.0.0.1','::1','testserver'] or bool((production or demo) and host==public.hostname)
+        allowed=host in ['localhost','127.0.0.1','::1','testserver'] or bool(production and host==public.hostname)
         if not allowed:
             try: allowed=ipaddress.ip_address(host).is_private
             except ValueError: pass
         if not allowed: return JSONResponse({'error':'Unrecognized host.'},403)
         origin=request.headers.get('origin')
-        if request.url.path in ('/api/commands','/demo/api/commands') and request.method=='POST':
+        if request.url.path=='/api/commands' and request.method=='POST':
             try: size=int(request.headers.get('content-length','0'))
             except ValueError: size=0
-            limit=128*1024 if demo else 8*1024*1024
-            if not 0<size<=limit: return JSONResponse({'error':'The command exceeds the allowed size.'},413)
+            if not 0<size<=8*1024*1024: return JSONResponse({'error':'Commands require a Content-Length within 8 MB.'},413)
         if request.method not in ['GET','HEAD','OPTIONS'] and origin and origin!=str(request.base_url).rstrip('/'):
             return JSONResponse({'error':'Cross-origin requests are not allowed.'},403)
         response=await call_next(request)
@@ -115,7 +112,7 @@ def create_app(db_path=None,config_path=None,*,demo_config=None):
         response.headers['Referrer-Policy']='same-origin'
         if production:response.headers['Strict-Transport-Security']='max-age=15768000'
         response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
-        response.headers['Cache-Control']='no-store' if demo or request.url.path.startswith(('/api/','/demo/')) else 'no-cache'
+        response.headers['Cache-Control']='no-store' if request.url.path.startswith('/api/') else 'no-cache'
         return response
 
     from .remote_db import StorageUnavailable
@@ -140,19 +137,13 @@ def create_app(db_path=None,config_path=None,*,demo_config=None):
     @app.exception_handler(ProviderFailure)
     async def provider_failed(request,error):return JSONResponse({'error':str(error)},502)
 
-    def is_local(request): return not (production or demo) and request.client and request.client.host in ['127.0.0.1','::1'] and request.url.hostname in ['127.0.0.1','localhost','::1']
+    def is_local(request): return not production and request.client and request.client.host in ['127.0.0.1','::1'] and request.url.hostname in ['127.0.0.1','localhost','::1']
 
     def actor(request):
-        if demo:
-            if request.scope.get('demo_owner'):
-                return {'id':'desktop','name':'Demo browser','role':'owner'}
-            from .demo import PHONE_DEVICE_COOKIE
-            token=request.cookies.get(PHONE_DEVICE_COOKIE,'')
-        else:
-            if request.cookies.get('mv_signed_out')=='1':return None
-            token=request.cookies.get('mv_device','')
-            if token and secrets.compare_digest(token,local_token) and is_local(request): return {'id':'desktop','name':'Workshop desktop','role':'owner'}
-            if request.headers.get('Authorization','').startswith('Bearer '): token=request.headers['Authorization'][7:]
+        if request.cookies.get('mv_signed_out')=='1':return None
+        token=request.cookies.get('mv_device','')
+        if token and secrets.compare_digest(token,local_token) and is_local(request): return {'id':'desktop','name':'Workshop desktop','role':'owner'}
+        if request.headers.get('Authorization','').startswith('Bearer '): token=request.headers['Authorization'][7:]
         with store.connect() as db:
             row=db.execute('SELECT * FROM devices WHERE token_hash=? AND revoked=0 AND expires>?',(fingerprint(token.encode()),time.time())).fetchone() if token else None
             if row:
@@ -177,64 +168,6 @@ def create_app(db_path=None,config_path=None,*,demo_config=None):
 
     @app.get('/api/access')
     def access_info():return {'hosted':production,'publicUrl':public_url.rstrip('/') if production else None}
-
-    @app.get('/api/overview')
-    def public_overview():
-        if not production:
-            return JSONResponse({'error':'Public overview is available on the hosted workshop.'},404)
-        state=store.state()
-        # This projection is public. Keep private IDs and free-form names out of it.
-        def public_timestamp(value):
-            if not isinstance(value,str):return None
-            try:
-                dt=datetime.fromisoformat(value.replace('Z','+00:00'))
-                return dt.astimezone(timezone.utc).isoformat(timespec='seconds').replace('+00:00','Z') if dt.tzinfo else None
-            except (ValueError,OverflowError):
-                return None
-        public_ids={}
-        machines=[]
-        for row in sorted(state['machines'],key=lambda item:str(item.get('id',''))):
-            if row.get('demo') or row.get('simulation') or not isinstance(row.get('id'),str):
-                continue
-            number=len(machines)+1
-            public_id=public_ids[row['id']]=f'machine-{number}'
-            category,mode=row.get('type'),row.get('mode')
-            machines.append({'id':public_id,'name':f'Machine {number}',
-                             'type':category if isinstance(category,str) and category in TYPES else 'Other',
-                             'mode':mode if isinstance(mode,str) and mode in MODES else 'standard'})
-        recordings=[]
-        for row in state['recordings']:
-            original,mode,kind=row.get('machineId'),row.get('mode'),row.get('kind')
-            machine=public_ids.get(original) if isinstance(original,str) else None
-            if not machine or row.get('demo') or row.get('simulation') or row.get('source') in ('synthetic','demo'):
-                continue
-            if not isinstance(mode,str) or mode not in MODES or kind not in ('baseline','monitor'):
-                continue
-            created=public_timestamp(row.get('createdAt'))
-            if not created:continue
-            readings={'mode':mode,'kind':kind,'createdAt':created,
-                      'machineId':machine,'capturedAt':public_timestamp(row.get('capturedAt'))}
-            if kind=='monitor':
-                result=row.get('result')
-                readings['result']={'abnormal':isinstance(result,dict) and result.get('abnormal') is True}
-            recordings.append(readings)
-        incidents=[]
-        for row in state['incidents']:
-            original,status=row.get('machineId'),row.get('status')
-            if isinstance(original,str) and original in public_ids and not (row.get('demo') or row.get('simulation')) and status in (
-                'detected','draft','deferred','approved','awaiting_verification','resolved'
-            ):
-                incidents.append({'id':f'repair-{len(incidents)+1}','machineId':public_ids[original],'status':status})
-        daily_checks=[]
-        for row in state['dailyChecks']:
-            original,mode,count=row.get('machineId'),row.get('mode'),row.get('count')
-            if not isinstance(original,str) or original not in public_ids or not isinstance(mode,str) or mode not in MODES or type(count) is not int or count<0:
-                continue
-            try:day=date.fromisoformat(row['day']).isoformat()
-            except (KeyError,TypeError,ValueError):continue
-            daily_checks.append({'machineId':public_ids[original],'day':day,'mode':mode,'count':count})
-        return {'machines':machines,'recordings':recordings,'incidents':incidents,
-                'dailyChecks':daily_checks,'events':[],'settings':{'language':'en'},'access':{'role':'viewer'}}
 
     @app.get('/api/status')
     def status(request:Request):require(request);return current_status()
@@ -316,10 +249,7 @@ def create_app(db_path=None,config_path=None,*,demo_config=None):
         return {**store.state(),'access':who}
 
     @app.post('/api/commands')
-    def command(command:Command,request:Request):
-        if demo and command.kind in {'legacy.import','demo.load'}:
-            raise PermissionError('This action is available in the private workshop.')
-        return execute(store,command.model_dump(),require(request))
+    def command(command:Command,request:Request): return execute(store,command.model_dump(),require(request))
 
     @app.post('/api/pair')
     def pair(pair:Pair,request:Request):
@@ -334,12 +264,8 @@ def create_app(db_path=None,config_path=None,*,demo_config=None):
             db.execute('INSERT INTO devices VALUES (?,?,?,?,?,?,?,?)',(device['id'],device['name'],device['role'],fingerprint(token.encode()),now,now+30*86400,0,now))
             db.execute('DELETE FROM pair_codes WHERE hash=?',(code['hash'],))
         response=JSONResponse({'device':device,'expiresAt':now+30*86400})
-        if demo:
-            from .demo import PHONE_DEVICE_COOKIE, SESSION_TTL
-            response.set_cookie(PHONE_DEVICE_COOKIE,token,httponly=True,samesite='strict',secure=request.url.scheme=='https',path='/demo',max_age=SESSION_TTL)
-        else:
-            response.delete_cookie('mv_signed_out')
-            response.set_cookie('mv_device',token,httponly=True,samesite='strict',secure=request.url.scheme=='https',max_age=30*86400)
+        response.delete_cookie('mv_signed_out')
+        response.set_cookie('mv_device',token,httponly=True,samesite='strict',secure=request.url.scheme=='https',max_age=30*86400)
         return response
 
     @app.get('/api/devices')
@@ -352,7 +278,7 @@ def create_app(db_path=None,config_path=None,*,demo_config=None):
             for session in sessions:
                 if session['status'] in ['listening','calibrating'] and time.time()-session['last_seen']>45: session['status']='interrupted'
         config=ROOT/'data'/'mobile-access.json'
-        return {'devices':rows,'sessions':sessions,'current':who,'mobile':json.loads(config.read_text()) if config.exists() and not (production or demo) else None,'publicUrl':public_url.rstrip('/') if production or demo else None,'demoPairingId':request.scope.get('demo_pairing_id')}
+        return {'devices':rows,'sessions':sessions,'current':who,'mobile':json.loads(config.read_text()) if config.exists() and not production else None,'publicUrl':public_url.rstrip('/') if production else None}
 
     @app.post('/api/machines/{machine_id}/pulses')
     async def pulse(machine_id:str,request:Request):
@@ -504,20 +430,6 @@ def create_app(db_path=None,config_path=None,*,demo_config=None):
     def certificate():
         file=ROOT/'data'/'tls'/'machine-vaidya-ca.crt'
         return FileResponse(file,media_type='application/x-x509-ca-cert',filename=file.name) if file.exists() else JSONResponse({'error':'Mobile HTTPS has not been configured.'},404)
-
-    if production:
-        from .demo import PublicDemo
-        speech_keys={'LOCAL_ASR_ENGINE','LOCAL_ASR_PATH','LOCAL_TTS_PATH'}
-        guest_config={k:v for k,v in deployment.items() if k in speech_keys}
-        guest_config.update(MV_STORAGE='sqlite',MV_PUBLIC_URL=public_url,AI_PROVIDER='local')
-        app.mount('/demo',PublicDemo(lambda database:create_app(database,demo_config=guest_config)))
-
-    if demo:
-        @app.exception_handler(sqlite3.OperationalError)
-        async def demo_storage_error(request,error):
-            if getattr(error,'sqlite_errorcode',None)==sqlite3.SQLITE_FULL:
-                return JSONResponse({'error':'This demo is full. Remove a demo machine you no longer need to free space.'},507)
-            return JSONResponse({'error':'Demo storage is busy. Try again shortly.'},503)
 
     @app.get('/{path:path}',include_in_schema=False)
     def static(path:str):
