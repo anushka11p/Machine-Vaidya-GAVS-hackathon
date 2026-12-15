@@ -1,10 +1,11 @@
 import asyncio
+import hmac
 import ipaddress
 import json
 import os
 import secrets
 import time
-from datetime import datetime,timezone
+from datetime import date,datetime,timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -14,13 +15,15 @@ from fastapi.responses import JSONResponse,Response,FileResponse,StreamingRespon
 from pydantic import BaseModel,Field,ConfigDict
 
 from .store import Store,Conflict,fingerprint
-from .domain import execute,add_pulse,uid,stamp,find,event
+from .domain import execute,add_pulse,uid,stamp,find,event,MODES,TYPES
 from .signals import analyze_wav
 from .connections import read_config,configuration_status,verify_connection,config_fingerprint,ProviderFailure
 
 ROOT=Path(__file__).resolve().parents[1]
 PUBLIC=ROOT/'public'
 MAX_AUDIO=20*1024*1024
+JUDGE_PASSWORD="MV-JUDGE-2026"
+JUDGE_SESSION_SECONDS=4*3600
 
 
 async def bounded_body(request,limit):
@@ -151,6 +154,71 @@ def create_app(db_path=None,config_path=None):
                 return {'id':row['id'],'name':row['name'],'role':row['role']}
         return None
 
+    def judge_token(expires):
+        return expires+'.'+hmac.digest(local_token.encode(),expires.encode(),'sha256').hex()
+
+    def has_judge_session(request):
+        if not production:return False
+        token=request.cookies.get('mv_judge','')
+        expires,separator,signature=token.partition('.')
+        if not separator or not expires.isascii() or not expires.isdecimal() or len(expires)>12 or len(signature)!=64:
+            return False
+        return int(expires)>time.time() and secrets.compare_digest(token.encode(),judge_token(expires).encode())
+
+    def judge_workshop(state):
+        # The judge credential is public, so project only anonymized workshop status.
+        def public_timestamp(value):
+            if not isinstance(value,str):return None
+            try:
+                dt=datetime.fromisoformat(value.replace('Z','+00:00'))
+                return dt.astimezone(timezone.utc).isoformat(timespec='seconds').replace('+00:00','Z') if dt.tzinfo else None
+            except (ValueError,OverflowError):
+                return None
+        public_ids={}
+        machines=[]
+        for row in sorted(state['machines'],key=lambda item:str(item.get('id',''))):
+            if row.get('demo') or row.get('simulation') or not isinstance(row.get('id'),str):
+                continue
+            number=len(machines)+1
+            public_id=public_ids[row['id']]=f'machine-{number}'
+            category,mode=row.get('type'),row.get('mode')
+            machines.append({'id':public_id,'name':f'Machine {number}',
+                             'type':category if isinstance(category,str) and category in TYPES else 'Other',
+                             'mode':mode if isinstance(mode,str) and mode in MODES else 'standard'})
+        recordings=[]
+        for row in state['recordings']:
+            original,mode,kind=row.get('machineId'),row.get('mode'),row.get('kind')
+            machine=public_ids.get(original) if isinstance(original,str) else None
+            if not machine or row.get('demo') or row.get('simulation') or row.get('source') in ('synthetic','demo'):
+                continue
+            if not isinstance(mode,str) or mode not in MODES or kind not in ('baseline','monitor'):
+                continue
+            created=public_timestamp(row.get('createdAt'))
+            if not created:continue
+            readings={'mode':mode,'kind':kind,'createdAt':created,
+                      'machineId':machine,'capturedAt':public_timestamp(row.get('capturedAt'))}
+            if kind=='monitor':
+                result=row.get('result')
+                readings['result']={'abnormal':isinstance(result,dict) and result.get('abnormal') is True}
+            recordings.append(readings)
+        incidents=[]
+        for row in state['incidents']:
+            original,status=row.get('machineId'),row.get('status')
+            if isinstance(original,str) and original in public_ids and not (row.get('demo') or row.get('simulation')) and status in (
+                'detected','draft','deferred','approved','awaiting_verification','resolved'
+            ):
+                incidents.append({'id':f'repair-{len(incidents)+1}','machineId':public_ids[original],'status':status})
+        daily_checks=[]
+        for row in state['dailyChecks']:
+            original,mode,count=row.get('machineId'),row.get('mode'),row.get('count')
+            if not isinstance(original,str) or original not in public_ids or not isinstance(mode,str) or mode not in MODES or type(count) is not int or count<0:
+                continue
+            try:day=date.fromisoformat(row['day']).isoformat()
+            except (KeyError,TypeError,ValueError):continue
+            daily_checks.append({'machineId':public_ids[original],'day':day,'mode':mode,'count':count})
+        return {'machines':machines,'recordings':recordings,'incidents':incidents,
+                'dailyChecks':daily_checks,'events':[],'settings':{'language':'en'},'access':{'role':'viewer'}}
+
     def require(request):
         who=actor(request)
         if not who: from fastapi import HTTPException; raise HTTPException(401,'Pair this device from the workshop desktop before continuing.')
@@ -176,10 +244,17 @@ def create_app(db_path=None,config_path=None):
     async def login(request:Request):
         if not production:return JSONResponse({'error':'Hosted owner sign-in is not enabled on this workshop desktop.'},404)
         if request.url.scheme!='https':return JSONResponse({'error':'Use the public HTTPS address to sign in.'},400)
-        address=request.client.host;now=time.time();attempts=[t for t in login_attempts.get(address,[]) if now-t<300]
+        payload=json.loads(await bounded_body(request,2048));password=payload.get('password') if isinstance(payload,dict) else None
+        now=time.time()
+        if isinstance(password,str) and secrets.compare_digest(password.encode(),JUDGE_PASSWORD.encode()):
+            response=JSONResponse({'device':{'role':'viewer','name':'Judge'}})
+            response.set_cookie('mv_judge',judge_token(str(int(now)+JUDGE_SESSION_SECONDS)),httponly=True,
+                                samesite='strict',secure=True,max_age=JUDGE_SESSION_SECONDS)
+            response.delete_cookie('mv_device')
+            return response
+        address=request.client.host;attempts=[t for t in login_attempts.get(address,[]) if now-t<300]
         if len(attempts)>=10:return JSONResponse({'error':'Too many sign-in attempts. Wait five minutes before retrying.'},429)
         attempts.append(now);login_attempts[address]=attempts
-        payload=json.loads(await bounded_body(request,2048));password=payload.get('password') if isinstance(payload,dict) else None
         expected=provider_config().get('MV_OWNER_PASSWORD','')
         if not isinstance(password,str) or len(password)>256 or not expected or not secrets.compare_digest(password.encode(),expected.encode()):return JSONResponse({'error':'The owner password was not accepted.'},401)
         return await asyncio.to_thread(create_owner_session,now)
@@ -190,6 +265,7 @@ def create_app(db_path=None,config_path=None):
         response=JSONResponse({'device':{'id':device_id,'name':'Workshop owner','role':'owner'}})
         response.set_cookie('mv_device',token,httponly=True,samesite='strict',secure=True,max_age=30*86400)
         response.delete_cookie('mv_signed_out')
+        response.delete_cookie('mv_judge')
         return response
 
     @app.post('/api/logout')
@@ -201,6 +277,7 @@ def create_app(db_path=None,config_path=None):
                 db.execute("UPDATE live_sessions SET status='stopped' WHERE device_id=? AND status IN ('listening','calibrating')",(who['id'],))
         response=JSONResponse({'signedOut':True})
         response.delete_cookie('mv_device')
+        response.delete_cookie('mv_judge')
         response.set_cookie('mv_signed_out','1',httponly=True,samesite='strict',secure=request.url.scheme=='https',max_age=30*86400)
         return response
 
@@ -245,8 +322,11 @@ def create_app(db_path=None,config_path=None):
     def workshop(request:Request):
         if is_local(request) and not actor(request) and request.cookies.get('mv_signed_out')!='1':
             response=JSONResponse({**store.state(),'access':{'id':'desktop','name':'Workshop desktop','role':'owner'}}); response.set_cookie('mv_device',local_token,httponly=True,samesite='strict',secure=request.url.scheme=='https'); return response
-        who=require(request)
-        return {**store.state(),'access':who}
+        who=actor(request)
+        if who:return {**store.state(),'access':who}
+        if has_judge_session(request):return judge_workshop(store.state())
+        from fastapi import HTTPException
+        raise HTTPException(401,'Sign in or pair this device before continuing.')
 
     @app.post('/api/commands')
     def command(command:Command,request:Request): return execute(store,command.model_dump(),require(request))
@@ -265,6 +345,7 @@ def create_app(db_path=None,config_path=None):
             db.execute('DELETE FROM pair_codes WHERE hash=?',(code['hash'],))
         response=JSONResponse({'device':device,'expiresAt':now+30*86400})
         response.delete_cookie('mv_signed_out')
+        response.delete_cookie('mv_judge')
         response.set_cookie('mv_device',token,httponly=True,samesite='strict',secure=request.url.scheme=='https',max_age=30*86400)
         return response
 
@@ -436,7 +517,7 @@ def create_app(db_path=None,config_path=None):
         file=PUBLIC/('index.html' if not path else path)
         if file.resolve().parent!=PUBLIC or not file.is_file() or file.name.startswith('.'): return JSONResponse({'error':'File not found.'},404)
         if production and file.name=='index.html':
-            return Response(file.read_text(encoding='utf-8').replace('<html lang="en">','<html lang="en" data-hosted>'),media_type='text/html')
+            return Response(file.read_text(encoding='utf-8').replace('<html lang="en">',f'<html lang="en" data-hosted data-judge-password="{JUDGE_PASSWORD}">'),media_type='text/html')
         return FileResponse(file,media_type={'.js':'text/javascript','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'}.get(file.suffix))
 
     return app

@@ -9,6 +9,12 @@ const panel=(title,body,subtitle='')=>`<section class="panel"><div class="panel-
 
 export function livePage(state,ui) {
   const machines=state.machines.filter(m=>!m.demo),selected=machines.find(m=>m.id===ui.selected)||machines[0];
+  if(ui.readOnly) {
+    const title=t('Listening station');
+    const choices=machines.map(machine=>`<option value="${e(machine.id)}" ${machine.id===selected?.id?'selected':''}>${e(machine.name)}</option>`).join('');
+    const picker=selected?`<label class="field">${t('Machine')}<select id="live-machine">${choices}</select></label><p>${t(statusFor(state,selected.id).label)}</p>`:'';
+    return heading('',title,'')+panel(t('Machine status'),`<div class="stack">${picker}</div>`);
+  }
   const ready=selected&&!!baselineFor(state,selected),features=ui.latest?.features,result=ui.latest?.result,learning=ui.running&&ui.phase==='calibrate';
   const normalCount=selected?state.recordings.filter(r=>r.machineId===selected.id&&r.mode===selected.mode&&r.kind==='baseline').length:0;
   const path=features?.waveform?.map((value,index)=>`${index?'L':'M'}${index*8},${80-Math.min(65,value*220)}`).join(' ')||'';
@@ -43,11 +49,12 @@ export function devicesPage(info,connected) {
   return `${heading('',t('Phones & sensors'),'',`<button class="btn" data-action="refresh-devices">${icon('refresh')}${t('Refresh devices')}</button>`)}<div class="settings-grid"><div class="stack">${deviceCards}</div><div class="stack">${panel(t('Listening sessions'),sessions.length?sessions.map(session=>`<div class="integration"><div><strong translate="no">${e(session.machine_name||session.machine_id)}</strong><small translate="no">${e(session.device_name||session.device_id)}</small><small>${t(MODES[session.mode]||session.mode)} · ${e(date(session.last_seen))}</small></div><span class="status ${['listening','calibrating'].includes(session.status)?'normal':'neutral'}">${t(stateNames[session.status]||session.status)}</span></div>`).join(''):`<p class="muted">${t('No listening sessions yet.')}</p>`)}<a class="btn primary" href="#listen">${icon('mic')}${t('Start listening')}</a></div></div>`;
 }
 
-export function ownerSignInForm() {
+export function ownerSignInForm(judgePassword='') {
   return `<form class="stack mt-16" data-form="owner-login">
-    <label class="field">${t('Owner password')}<input name="password" type="password" autocomplete="current-password" required maxlength="256" autofocus></label>
+    <label class="field">${t(judgePassword?'Password':'Owner password')}<input name="password" type="password" autocomplete="current-password" required maxlength="256" autofocus></label>
     <label class="checkbox"><input type="checkbox" id="show-owner-password">${t('Show password')}</label>
     <button class="btn primary" type="submit">${t('Sign in')} ${icon('arrow')}</button>
+    ${judgePassword?`<p class="callout">${t('Judge password')} <code translate="no">${e(judgePassword)}</code><br>${t('Opens a read-only workshop view.')}</p>`:''}
   </form>`;
 }
 

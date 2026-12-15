@@ -3,7 +3,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from backend.api import create_app
+from backend.api import JUDGE_PASSWORD, create_app
 from test_product import TestClient
 
 
@@ -77,6 +77,28 @@ class DeploymentTests(unittest.TestCase):
         state=self.client.get('/api/workshop').json()
         self.assertEqual([m['name'] for m in state['machines']],['Workshop loom'])
         self.assertNotIn('presentation',state['settings'])
+
+    def test_judge_login_can_only_read_anonymized_workshop_status(self):
+        self.assertEqual(self.login().status_code,200)
+        self.client.post('/api/commands',json={'id':'machine','kind':'machine.create','payload':{
+            'name':'Private production loom','location':'Private address','type':'Powerloom','mode':'standard'}})
+        with TestClient(self.app,base_url='https://factory.example',client=('203.0.113.13',1234)) as judge:
+            self.assertIn(JUDGE_PASSWORD,judge.get('/').text)
+            self.assertNotIn('a-test-owner-password',judge.get('/').text)
+            self.assertEqual(judge.get('/api/workshop').status_code,401)
+            response=judge.post('/api/login',json={'password':JUDGE_PASSWORD})
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(response.json()['device']['role'],'viewer')
+            self.assertNotIn('mv_device',judge.cookies)
+            response=judge.get('/api/workshop')
+            self.assertEqual(response.json()['machines'][0]['name'],'Machine 1')
+            self.assertNotIn('Private',response.text)
+            for path in ['/api/devices','/api/export','/api/status','/api/audio/unknown','/api/events']:
+                self.assertEqual(judge.get(path).status_code,401,path)
+            self.assertEqual(judge.post('/api/commands',json={'id':'try','kind':'device.pair','payload':{}}).status_code,401)
+            self.assertEqual(judge.post('/api/logout').status_code,200)
+            self.assertEqual(judge.get('/api/workshop').status_code,401)
+        self.assertEqual(self.client.get('/api/workshop').json()['machines'][0]['name'],'Private production loom')
 
     def test_pair_roles_expiry_single_use_and_generation_permissions(self):
         guest=TestClient(self.app,base_url='https://factory.example',client=('203.0.113.12',1234))
