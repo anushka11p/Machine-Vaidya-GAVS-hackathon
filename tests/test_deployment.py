@@ -89,12 +89,40 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(len(removed.json()['state']['machines']),4)
             self.assertEqual(len(second.get('/demo/api/workshop').json()['machines']),5)
             self.assertEqual(guest.post('/demo/api/workshop/import',content=b'test').status_code,404)
-            self.assertEqual(guest.post('/demo/api/commands',json={'id':'pair','kind':'device.pair','payload':{}}).status_code,403)
             for route in ['/api/workshop','/api/export','/api/devices','/api/audio/private']:
                 self.assertEqual(guest.get(route).status_code,401)
-            self.assertEqual(guest.post('/demo/api/logout').status_code,200)
-            self.assertEqual(len(guest.get('/demo/api/workshop').json()['machines']),5)
+            self.assertEqual(guest.post('/demo/api/logout').status_code,404)
+            self.assertEqual(len(guest.get('/demo/api/workshop').json()['machines']),4)
         self.assertEqual([m['name'] for m in self.client.get('/api/workshop').json()['machines']],['Production loom'])
+
+    def test_demo_pairing_requires_a_code_and_survives_refresh_until_revoked(self):
+        base='https://factory.example'
+        peer=('203.0.113.12',1234)
+        with TestClient(self.app,base_url=base,client=peer) as desktop, TestClient(self.app,base_url=base,client=peer) as phone, TestClient(self.app,base_url=base,client=peer) as second:
+            demo=desktop.get('/demo/api/workshop').json()
+            info=desktop.get('/demo/api/devices').json()
+            share=info['demoPairingId']
+            second.get('/demo/api/workshop')
+            other=second.get('/demo/api/devices').json()['demoPairingId']
+            command=lambda client,id,kind,payload: client.post('/demo/api/commands',json={'id':id,'kind':kind,'payload':payload})
+            pairing=command(desktop,'issue','device.pair',{'role':'operator'}).json()['pairing']
+            body={'code':pairing['code'],'name':'Recording phone'}
+            self.assertEqual(phone.post(f'/demo/api/pair?workshop={other}',json=body).status_code,401)
+            response=phone.post(f'/demo/api/pair?workshop={share}',json=body)
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertIn('mv_demo_device=',response.headers['set-cookie'])
+            self.assertIn('mv_demo_workshop=',response.headers['set-cookie'])
+            self.assertEqual(second.post(f'/demo/api/pair?workshop={share}',json=body).status_code,401)
+            shared=phone.get('/demo/api/workshop').json()
+            self.assertEqual(shared['settings']['demoSession'],demo['settings']['demoSession'])
+            self.assertEqual(shared['access']['role'],'operator')
+            self.assertEqual(phone.get('/api/workshop').status_code,401)
+            self.assertEqual(command(phone,'denied','device.pair',{'role':'owner'}).status_code,403)
+            device=desktop.get('/demo/api/devices').json()['devices'][0]
+            self.assertEqual(device['name'],'Recording phone')
+            self.assertEqual(command(desktop,'revoke','device.revoke',{'id':device['id']}).status_code,200)
+            self.assertEqual(phone.get('/demo/api/workshop').status_code,401)
+            self.assertEqual(desktop.get('/demo/api/workshop').status_code,200)
 
     def test_public_overview_reads_live_status_without_private_workshop_data(self):
         self.assertEqual(self.login().status_code,200)

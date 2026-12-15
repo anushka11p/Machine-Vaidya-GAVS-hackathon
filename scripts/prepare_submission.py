@@ -31,7 +31,7 @@ def sample(changed=False):
     return output.getvalue()
 
 
-def prepare(folder):
+def prepare(folder, *, hosted_showcase=False):
     folder=Path(folder).resolve();folder.mkdir(parents=True,exist_ok=True)
     database=folder/'workshop.sqlite3'
     if database.exists():raise ValueError('This demo already exists. Choose a new folder; existing recordings are never overwritten.')
@@ -53,15 +53,26 @@ def prepare(folder):
         for _ in range(1 if phase=='learning' else 3):pulse(machine,'baseline')
         if phase=='learning':continue
         for _ in range(3 if phase!='normal' else 2):pulse(machine,'monitor',phase!='normal')
-        if phase in ['approved','verification']:
+        showcased_loom=hosted_showcase and phase=='attention'
+        if phase in ['approved','verification'] or showcased_loom:
             incident=next(i for i in store.state()['incidents'] if i['machineId']==machine['id'])
             command('plan.draft',{'id':incident['id'],'window':'After this shift; confirm with mechanic','mechanic':'Owner to confirm availability','parts':'Inspect first; no parts ordered'})
             command('plan.decide',{'id':incident['id'],'decision':'approve'})
-            if phase=='verification':command('repair.complete',{'id':incident['id'],'notes':'Simulated walkthrough: mounting inspected and tightened. A fresh normal check is still required.','faultCode':'unknown'})
+            if phase=='verification' or showcased_loom:
+                command('repair.complete',{'id':incident['id'],'notes':'Simulated walkthrough: mounting inspected and tightened. A fresh normal check is still required.','faultCode':'unknown'})
     with store.transaction() as db:
         state=store.state(db);state['settings'].update(language='en',presentation='submission-demo')
         for machine in state['machines']:machine['simulation']=True
-        for incident in state['incidents']:incident['simulation']=True
+        for incident in state['incidents']:
+            incident['simulation']=True
+            if hosted_showcase and incident['machineId']==machines['attention']:
+                plan=incident['plan']
+                plan['source']='simulation'
+                plan['advisories']={
+                    'watch':'The simulated Loom 07 recordings show increased energy in the 1–2 kHz band at standard load.',
+                    'planner':'Schedule an inspection after the current shift, then record a follow-up check at the same load.',
+                }
+                plan['advisory']=' '.join(plan['advisories'].values())
         store.save(db,state)
     report={'database':str(database),'folder':str(folder),'simulatedAudio':True,'machines':machines,'normalAudio':str(folder/'normal.wav'),'changedAudio':str(folder/'changed.wav')}
     (folder/'demo.json').write_text(json.dumps(report,indent=2),encoding='utf-8')

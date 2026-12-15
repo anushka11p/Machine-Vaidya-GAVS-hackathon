@@ -140,14 +140,19 @@ def create_app(db_path=None,config_path=None,*,demo_config=None):
     @app.exception_handler(ProviderFailure)
     async def provider_failed(request,error):return JSONResponse({'error':str(error)},502)
 
-    def is_local(request): return not production and request.client and request.client.host in ['127.0.0.1','::1'] and request.url.hostname in ['127.0.0.1','localhost','::1']
+    def is_local(request): return not (production or demo) and request.client and request.client.host in ['127.0.0.1','::1'] and request.url.hostname in ['127.0.0.1','localhost','::1']
 
     def actor(request):
-        if demo:return {'id':'desktop','name':'Demo browser','role':'owner'}
-        if request.cookies.get('mv_signed_out')=='1':return None
-        token=request.cookies.get('mv_device','')
-        if token and secrets.compare_digest(token,local_token) and is_local(request): return {'id':'desktop','name':'Workshop desktop','role':'owner'}
-        if request.headers.get('Authorization','').startswith('Bearer '): token=request.headers['Authorization'][7:]
+        if demo:
+            if request.scope.get('demo_owner'):
+                return {'id':'desktop','name':'Demo browser','role':'owner'}
+            from .demo import PHONE_DEVICE_COOKIE
+            token=request.cookies.get(PHONE_DEVICE_COOKIE,'')
+        else:
+            if request.cookies.get('mv_signed_out')=='1':return None
+            token=request.cookies.get('mv_device','')
+            if token and secrets.compare_digest(token,local_token) and is_local(request): return {'id':'desktop','name':'Workshop desktop','role':'owner'}
+            if request.headers.get('Authorization','').startswith('Bearer '): token=request.headers['Authorization'][7:]
         with store.connect() as db:
             row=db.execute('SELECT * FROM devices WHERE token_hash=? AND revoked=0 AND expires>?',(fingerprint(token.encode()),time.time())).fetchone() if token else None
             if row:
@@ -312,7 +317,7 @@ def create_app(db_path=None,config_path=None,*,demo_config=None):
 
     @app.post('/api/commands')
     def command(command:Command,request:Request):
-        if demo and (command.kind.startswith('device.') or command.kind in {'legacy.import','demo.load'}):
+        if demo and command.kind in {'legacy.import','demo.load'}:
             raise PermissionError('This action is available in the private workshop.')
         return execute(store,command.model_dump(),require(request))
 
@@ -329,8 +334,12 @@ def create_app(db_path=None,config_path=None,*,demo_config=None):
             db.execute('INSERT INTO devices VALUES (?,?,?,?,?,?,?,?)',(device['id'],device['name'],device['role'],fingerprint(token.encode()),now,now+30*86400,0,now))
             db.execute('DELETE FROM pair_codes WHERE hash=?',(code['hash'],))
         response=JSONResponse({'device':device,'expiresAt':now+30*86400})
-        response.delete_cookie('mv_signed_out')
-        response.set_cookie('mv_device',token,httponly=True,samesite='strict',secure=request.url.scheme=='https',max_age=30*86400)
+        if demo:
+            from .demo import PHONE_DEVICE_COOKIE, SESSION_TTL
+            response.set_cookie(PHONE_DEVICE_COOKIE,token,httponly=True,samesite='strict',secure=request.url.scheme=='https',path='/demo',max_age=SESSION_TTL)
+        else:
+            response.delete_cookie('mv_signed_out')
+            response.set_cookie('mv_device',token,httponly=True,samesite='strict',secure=request.url.scheme=='https',max_age=30*86400)
         return response
 
     @app.get('/api/devices')
@@ -343,7 +352,7 @@ def create_app(db_path=None,config_path=None,*,demo_config=None):
             for session in sessions:
                 if session['status'] in ['listening','calibrating'] and time.time()-session['last_seen']>45: session['status']='interrupted'
         config=ROOT/'data'/'mobile-access.json'
-        return {'devices':rows,'sessions':sessions,'current':who,'mobile':json.loads(config.read_text()) if config.exists() and not (production or demo) else None,'publicUrl':public_url.rstrip('/') if production else None}
+        return {'devices':rows,'sessions':sessions,'current':who,'mobile':json.loads(config.read_text()) if config.exists() and not (production or demo) else None,'publicUrl':public_url.rstrip('/') if production or demo else None,'demoPairingId':request.scope.get('demo_pairing_id')}
 
     @app.post('/api/machines/{machine_id}/pulses')
     async def pulse(machine_id:str,request:Request):
@@ -507,7 +516,7 @@ def create_app(db_path=None,config_path=None,*,demo_config=None):
         @app.exception_handler(sqlite3.OperationalError)
         async def demo_storage_error(request,error):
             if getattr(error,'sqlite_errorcode',None)==sqlite3.SQLITE_FULL:
-                return JSONResponse({'error':'This demo is full. Reset it to continue.'},507)
+                return JSONResponse({'error':'This demo is full. Remove a demo machine you no longer need to free space.'},507)
             return JSONResponse({'error':'Demo storage is busy. Try again shortly.'},503)
 
     @app.get('/{path:path}',include_in_schema=False)
