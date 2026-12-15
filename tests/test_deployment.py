@@ -60,3 +60,28 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/local-login').status_code,403)
         self.assertEqual(self.login().status_code,200)
         self.assertEqual(self.client.get('/api/workshop').status_code,200);copied.close()
+
+
+    def test_public_overview_reads_live_status_without_private_workshop_data(self):
+        self.assertEqual(self.login().status_code,200)
+        self.client.post('/api/commands',json={'id':'create','kind':'machine.create','payload':{
+            'name':'Production loom','type':'Powerloom','mode':'standard','location':'Private workshop address'}})
+        store=self.app.state.store
+        with store.transaction() as db:
+            state=store.state(db)
+            machine_id=state['machines'][0]['id']
+            state['events'].append({'id':'private-event','machineId':machine_id,'createdAt':'2026-12-15T00:00:00Z','detail':'Private operator notes'})
+            store.save(db,state)
+        guest=TestClient(self.app,base_url='https://factory.example',client=('203.0.113.11',1234))
+        try:
+            response=guest.get('/api/overview')
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.json()['access'],{'role':'viewer'})
+            self.assertEqual(response.json()['machines'],[{
+                'id':machine_id,'name':'Production loom','type':'Powerloom','mode':'standard'}])
+            self.assertNotIn('Private workshop address',response.text)
+            self.assertNotIn('Private operator notes',response.text)
+            for route in ['/api/workshop','/api/export','/api/devices','/api/audio/private']:
+                self.assertEqual(guest.get(route).status_code,401)
+            self.assertEqual(guest.post('/api/commands',json={'id':'denied','kind':'machine.delete','payload':{'id':machine_id}}).status_code,401)
+        finally:guest.close()

@@ -5,14 +5,13 @@ import { loadState, getAudio } from './storage.js';
 import * as api from './client.js';
 import { listen } from './live.js';
 import { requestLocalAdvice } from './agents.js';
-import { livePage,devicesPage,pairPage,outboxPage } from './product-ui.js';
+import { livePage,devicesPage,pairPage,outboxPage,ownerSignInForm } from './product-ui.js';
 import { decodeFile, startCapture } from './audio.js';
 import { renderWorkshop, escapeHtml as e, icon } from './ui.js';
-import { showcaseState } from './demo.js';
 
 const app=document.querySelector('#app'),dialog=document.querySelector('#dialog');
 const entryView=new URLSearchParams(location.search).get('view');
-const showcaseMode=entryView==='showcase';
+const viewerMode=()=>state?.access?.role==='viewer';
 let state,connection=null,search='',filter='all',machineView=matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter='all',busy=false,saving=false,capture=null,captured=null,captureMachineId=null,captureUrl=null,stopTimer=null,toastTimer=null,swReady=false,captureGeneration=0,modalOpener=null;
 let hostedAccess=false,devicesRefreshing=false;
 let deviceLanguage='';
@@ -55,12 +54,13 @@ function render() {
   if(location.hash!=='#'+route)history.replaceState(null,'','#'+route);
   const openDetails=app.dataset.route===route?[...app.querySelectorAll('details')].map(detail=>detail.open):[];
   const selected=liveSelected||route.split('/')[1]||state.machines[0]?.id;
-  const sample=showcaseMode?state.recordings.findLast(row=>row.machineId===selected&&row.kind==='monitor'):null;
-  app.innerHTML=renderWorkshop({...state,settings:{...state.settings,language:language()}},{route,connection,search,filter,machineView:matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter,swReady,connected,pendingCount,showcase:showcaseMode,
-    productContent:route.startsWith('listen')?livePage(state,{selected,running:!!liveSession,starting:liveBusy,message:showcaseMode?'Choose a machine to view its sample sound check.':liveMessage,latest:showcaseMode?sample:liveLatest,count:liveCount,started:liveStarted,connected,phase:livePhase,showcase:showcaseMode}):route==='devices'?showcaseMode?`<div class="page-heading"><div><h1>${t('Phones & sensors')}</h1><p>${t('Get a pairing code from the workshop owner.')}</p></div><a class="btn primary" href="/?view=pair">${t('Pair this device')}</a></div>`:devicesPage(deviceInfo,connected):route==='outbox'&&!showcaseMode?outboxPage(outbox,state):null});
-  if(showcaseMode) {
-    for(const control of app.querySelectorAll('[data-action], form, .plan-actions'))control.remove();
-    for(const control of app.querySelectorAll('#operating-mode'))control.disabled=true;
+  const readOnly=viewerMode();
+  app.innerHTML=renderWorkshop({...state,settings:{...state.settings,language:language()}},{route,connection,search,filter,machineView:matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter,swReady,connected,pendingCount,readOnly,
+    productContent:route.startsWith('listen')?livePage(state,{selected,running:!!liveSession,starting:liveBusy,message:liveMessage,latest:liveLatest,count:liveCount,started:liveStarted,connected,phase:livePhase,readOnly}):route==='devices'?readOnly?`<div class="page-heading"><div><h1>${t('Phones & sensors')}</h1><p>${t('Get a pairing code from the workshop owner.')}</p></div><a class="btn primary" href="/?view=pair">${t('Pair this device')}</a></div>`:devicesPage(deviceInfo,connected):route==='outbox'&&!readOnly?outboxPage(outbox,state):null});
+  if(readOnly) {
+    for(const control of app.querySelectorAll('[data-action], form, .plan-actions')) {
+      if(!['owner-sign-in','clear-filters'].includes(control.dataset.action))control.remove();
+    }
   }
   if((liveSession||liveBusy)&&!route.startsWith('listen')) app.querySelector('main').insertAdjacentHTML('afterbegin',`<div class="sync-strip live-banner"><a class="text-link" href="#listen/${liveSelected}">${t(!liveSession?'Requesting microphone access…':livePhase==='calibrate'?'Learning normal':'Listening continues.')}</a><button class="btn" data-action="live-stop">${icon('close')}${t('Stop listening')}</button></div>`);
   if(!liveSession&&!liveBusy&&route.startsWith('listen')) {
@@ -352,6 +352,7 @@ async function stopLive(message='Listening stopped. Saved readings remain in you
 
 async function handleAction(button) {
   const action=button.dataset.action,id=button.dataset.id;
+  if(action==='owner-sign-in') {modal('Owner sign in',ownerSignInForm());return;}
   if(action==='import-workshop') {
     modal('Import history',`<form class="stack" data-form="import-workshop"><p>${t('Add machines and their recordings. Existing history stays unchanged.')}</p><label class="field">${t('Workshop archive')}<input name="archive" type="file" accept=".zip,application/zip"></label><details><summary>${t('Or paste a transfer code')}</summary><label class="field mt-16">${t('Transfer code')}<textarea name="transferCode" rows="3" maxlength="4194304" autocomplete="off" spellcheck="false"></textarea></label></details><div class="dialog-actions"><button class="btn" type="button" data-action="close-dialog">${t('Cancel')}</button><button class="btn primary" type="submit">${t('Import history')}</button></div></form>`);return;
   }
@@ -527,7 +528,7 @@ document.addEventListener('submit',async event=>{
       const result=await(await api.request('/api/workshop/import',{method:'POST',headers:{'Content-Type':'application/zip'},body:archive,signal:AbortSignal.timeout(180000)})).json();
       await adopt(result.state);await closeDialog();location.hash='overview';render();toast('Workshop history imported.');return;
     } else if(form.dataset.form==='owner-login') {
-      await api.request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:fields.password})});form.reset();location.replace('/#overview');return;
+      await api.request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:fields.password})});form.reset();await closeDialog();location.reload();return;
     } else if(form.dataset.form==='pair') {
       await api.request('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});location.replace('/#overview');return;
     } else if(form.dataset.form==='machine') {
@@ -556,6 +557,10 @@ document.addEventListener('change',async event=>{
   const target=event.target;
   try {
     const form=target.closest('form[data-form]');if(form&&app.contains(form)) rememberDraft(form);
+    if(target.id==='show-owner-password') {
+      target.form.elements.password.type=target.checked?'text':'password';
+      return;
+    }
     if(target.name==='capture-kind') {updateCapturePurpose();return;}
     if(target.id==='history-filter') {historyFilter=target.value;render();document.querySelector('#history-filter')?.focus();return;}
     if(target.id==='live-machine') {liveSelected=target.value;liveLatest=null;const consent=app.querySelector('#live-normal-confirm');if(consent)consent.checked=false;render();return;}
@@ -564,7 +569,7 @@ document.addEventListener('change',async event=>{
       setLanguage(deviceLanguage);
       if(!state){renderEntry();return;}
       render();
-      if(!showcaseMode&&connected&&state.access?.role!=='operator')await mutate('settings.language',{language:deviceLanguage});
+      if(!viewerMode()&&connected&&state.access?.role!=='operator')await mutate('settings.language',{language:deviceLanguage});
       document.querySelector(`#${target.id}`)?.focus();return;
     }
     if(target.id==='machine-filter') {filter=target.value;render();document.querySelector('#machine-filter')?.focus();return;}
@@ -594,15 +599,15 @@ dialog.addEventListener('cancel',event=>{event.preventDefault();if(saving) toast
 window.addEventListener('hashchange',async()=>{
   if(location.hash==='#main') {document.querySelector('#main')?.focus();return;}
   if(dialog.open) await closeDialog();
-  if(!showcaseMode&&location.hash==='#devices') await refreshDevices();
-  if(!showcaseMode&&location.hash==='#outbox') outbox=await api.pendingPulses();
+  if(!viewerMode()&&location.hash==='#devices') await refreshDevices();
+  if(!viewerMode()&&location.hash==='#outbox') outbox=await api.pendingPulses();
   if(location.hash.startsWith('#listen/')&&!liveSession) liveSelected=location.hash.split('/')[1];
   render();window.scrollTo(0,0);
   const incidentId=location.hash.startsWith('#plans/')?location.hash.split('/')[1]:null;
   if(incidentId) document.getElementById('plan-'+incidentId)?.scrollIntoView({block:'start'});
   document.querySelector('#main')?.focus({preventScroll:true});
 });
-window.addEventListener('online',()=>{if(!showcaseMode)reconnect().catch(reportError);});
+window.addEventListener('online',()=>{(viewerMode()?refreshOverview():reconnect()).catch(reportError);});
 window.addEventListener('offline',()=>{connected=false;liveNeedsRecovery=!!liveSession;connection=null;render();});
 window.addEventListener('resize',()=>{
   const compact=matchMedia('(max-width:650px)').matches;
@@ -679,25 +684,39 @@ function renderEntry() {
   localize(app);
 }
 
+async function refreshOverview() {
+  state=await (await api.request('/api/overview')).json();
+  connected=true;
+  pendingCount=0;
+  render();
+}
+
 async function openEntry() {
-  try {hostedAccess=(await(await api.request('/api/access')).json()).hosted;}catch {}
-  if(hostedAccess&&!['owner','pair'].includes(entryView)) {
-    location.replace('/?view=showcase#overview');
+  hostedAccess=(await(await api.request('/api/access')).json()).hosted;
+  if(!hostedAccess||entryView==='pair') {
+    renderEntry();
     return;
   }
-  renderEntry();
+  const url=new URL(location.href);
+  url.searchParams.delete('view');
+  history.replaceState(null,'',url);
+  await refreshOverview();
+  if(entryView==='owner') modal('Owner sign in',ownerSignInForm());
 }
 
 async function boot() {
   try {
-    if(showcaseMode) {
-      state=showcaseState();
-      render();
+    if(entryView==='pair') {
+      await openEntry();
       return;
+    }
+    if(entryView&&entryView!=='owner') {
+      const url=new URL(location.href);
+      url.searchParams.delete('view');
+      history.replaceState(null,'',url);
     }
     pendingCount=(await api.pendingPulses()).length;
     const cache=await api.cachedState();
-    if(cache&&!['owner','pair'].includes(entryView)) {state=cache;render();}
     try {
       let shared=await api.workshop();
       if(!shared.machines.length) {
@@ -710,7 +729,7 @@ async function boot() {
     } catch(error) {
       if(error.status===401) {state=null;await openEntry();return;}
       if(!cache) throw error;
-      connected=false;toast('Server unavailable. Showing the last synchronized workshop. Saved pulse rounds can be queued offline.');render();
+      state=cache;connected=false;toast('Server unavailable. Showing the last synchronized workshop. Saved pulse rounds can be queued offline.');render();
     }
     if('serviceWorker' in navigator) {
       try {await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;swReady=true;render();}
@@ -720,5 +739,8 @@ async function boot() {
     app.innerHTML=`<div class="boot"><img src="/icon.svg" width="60" height="60" alt=""><h1>Let’s reopen your workshop.</h1><p>${e(error.message)}</p><p class="small">Allow browser storage, then reload. Existing data has not been reset.</p><button class="btn primary" data-action="reload">Reload app</button></div>`;
   }
 }
+setInterval(()=>{
+  if(viewerMode()&&!document.hidden&&!dialog.open)refreshOverview().catch(()=>{connected=false;render();});
+},60000);
 matchMedia('(min-width:900px)').addEventListener('change',()=>{if(state)render();});
 boot();

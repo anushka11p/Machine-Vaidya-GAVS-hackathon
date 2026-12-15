@@ -2,6 +2,7 @@ import asyncio
 import ipaddress
 import json
 import os
+import re
 import secrets
 import time
 from datetime import datetime,timezone
@@ -168,6 +169,29 @@ def create_app(db_path=None,config_path=None):
 
     @app.get('/api/access')
     def access_info():return {'hosted':production,'publicUrl':public_url.rstrip('/') if production else None}
+
+    @app.get('/api/overview')
+    def public_overview():
+        if not production:
+            return JSONResponse({'error':'Public overview is available on the hosted workshop.'},404)
+        state=store.state()
+        safe_id=re.compile(r'[a-zA-Z0-9_-]{1,100}').fullmatch
+        machines=[{key:row[key] for key in ('id','name','type','mode')} for row in state['machines'] if not row.get('demo') and safe_id(row['id'])]
+        ids={row['id'] for row in machines}
+        recordings=[]
+        for row in state['recordings']:
+            if row['machineId'] not in ids:
+                continue
+            readings={key:row[key] for key in ('machineId','mode','kind','createdAt')}
+            readings['capturedAt']=row.get('capturedAt')
+            readings['simulation']=row.get('simulation') is True
+            if row['kind']=='monitor':
+                readings['result']={'abnormal':bool((row.get('result') or {}).get('abnormal'))}
+            recordings.append(readings)
+        incidents=[{key:row[key] for key in ('id','machineId','status')} for row in state['incidents'] if row['machineId'] in ids and safe_id(row['id'])]
+        return {'machines':machines,'recordings':recordings,'incidents':incidents,
+                'dailyChecks':[row for row in state['dailyChecks'] if row['machineId'] in ids],
+                'events':[],'settings':{'language':'en'},'access':{'role':'viewer'}}
 
     @app.get('/api/status')
     def status(request:Request):require(request);return current_status()

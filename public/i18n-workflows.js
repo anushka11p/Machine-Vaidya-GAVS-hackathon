@@ -1,10 +1,12 @@
 // Owner actions and their feedback, shared by dialogs and asynchronous updates.
 export default [
-['Owner access','मालिक की पहुँच','ಮಾಲೀಕರ ಪ್ರವೇಶ'],
-['Back to showcase','झलक पर लौटें','ಪ್ರದರ್ಶನಕ್ಕೆ ಹಿಂತಿರುಗಿ'],
-['Explore a sample workshop.','एक नमूना कारखाना देखें।','ಮಾದರಿ ಕಾರ್ಯಾಗಾರ ನೋಡಿ.'],
-['Sample audio','नमूना आवाज़','ಮಾದರಿ ಧ್ವನಿ'],
-['Choose a machine to view its sample sound check.','नमूना आवाज़ जाँच देखने के लिए मशीन चुनें।','ಮಾದರಿ ಶಬ್ದ ಪರೀಕ್ಷೆ ನೋಡಲು ಯಂತ್ರ ಆಯ್ಕೆಮಾಡಿ.'],
+['Back to workshop','कारखाने पर वापस जाएँ','ಕಾರ್ಯಾಗಾರಕ್ಕೆ ಹಿಂದಿರುಗಿ'],
+['Show password','पासवर्ड दिखाएँ','ಪಾಸ್‌ವರ್ಡ್ ತೋರಿಸಿ'],
+['Sign in to listen','सुनने के लिए साइन इन करें','ಆಲಿಸಲು ಸೈನ್ ಇನ್ ಮಾಡಿ'],
+['Machine status','मशीन की स्थिति','ಯಂತ್ರದ ಸ್ಥಿತಿ'],
+['View status','स्थिति देखें','ಸ್ಥಿತಿ ನೋಡಿ'],
+['View repair status','मरम्मत की स्थिति देखें','ದುರಸ್ತಿ ಸ್ಥಿತಿ ನೋಡಿ'],
+['Includes generated audio.','इसमें बनाई गई नमूना आवाज़ है।','ರಚಿಸಿದ ಮಾದರಿ ಧ್ವನಿ ಸೇರಿದೆ.'],
 
 ['Or paste a transfer code','या ट्रांसफ़र कोड पेस्ट करें','ಅಥವಾ ವರ್ಗಾವಣೆ ಕೋಡ್ ಪೇಸ್ಟ್ ಮಾಡಿ'],
 ['Transfer code','ट्रांसफ़र कोड','ವರ್ಗಾವಣೆ ಕೋಡ್'],

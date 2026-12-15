@@ -32,7 +32,10 @@ export function statusFor(state,machineId) {
     return {key,label:{verify:'Verify repair',planned:'Plan approved',attention:'Needs attention'}[key]};
   }
   if(machine.alertPause?.mode===machine.mode&&new Date(machine.alertPause.until)>new Date())return {key:'watch',label:'Repeated alerts paused'};
-  if(!baselineFor(state,machine)) return {key:'learning',label:'Learning normal'};
+  const ready=state.access?.role==='viewer'
+    ? state.recordings.filter(r=>r.machineId===machineId&&r.mode===machine.mode&&r.kind==='baseline').length>=3
+    : !!baselineFor(state,machine);
+  if(!ready) return {key:'learning',label:'Learning normal'};
   const last=state.recordings.filter(r=>r.machineId===machineId && r.mode===machine.mode && r.kind==='monitor').at(-1);
   if(last&&!machine.demo&&(!Number.isFinite(Date.parse(last.capturedAt||last.createdAt))||Date.now()-Date.parse(last.capturedAt||last.createdAt)>30*60*1000))return {key:'watch',label:'Check again'};
   return last ? {key:last.result.abnormal?'watch':'normal',label:last.result.abnormal?'Recheck needed':'No unusual change'} : {key:'ready',label:'Ready for pulse check'};
