@@ -1,4 +1,4 @@
-import { createMachine, emptyState, addMeasurement, addEvent } from './core.js';
+import { createMachine, emptyState, addMeasurement, addEvent, draftPlan, decidePlan, completeRepair } from './core.js';
 import { extractFeatures } from './signal.js';
 
 export function syntheticPulse(changed=false,variation=0) {
@@ -25,5 +25,44 @@ export function demoState() {
   state.recordings.forEach((r,index)=>r.createdAt=new Date(Date.now()-(state.recordings.length-index)*3600000).toISOString());
   state.events.forEach((event,index)=>event.createdAt=new Date(Date.now()-(state.events.length-index)*3600000).toISOString());
   addEvent(state,null,'Demo workshop loaded','All four example machines use synthetic sound. Add your own machine to collect real recordings.');
+  return state;
+}
+
+export function showcaseState() {
+  let state=emptyState();
+  const machines=[
+    ['loom-07','Loom 07','Powerloom','Weaving shed','attention'],
+    ['loom-08','Loom 08','Powerloom','Weaving shed','learning'],
+    ['mill-02','Flour mill 02','Flour mill','Processing floor','normal'],
+    ['pump-01','Pump 01','Pump','Water station','approved'],
+    ['motor','Workshop motor','Machine shop','Machine shop','verification'],
+  ];
+  const features=changed=>{
+    const {pcm,sampleRate}=syntheticPulse(changed);
+    return extractFeatures(pcm,sampleRate);
+  };
+  const normal=features(false),changed=features(true);
+  const yesterday=new Date(Date.now()-86400000).toISOString();
+  for(const [id,name,type,location,stage] of machines) {
+    state.machines.push({...createMachine({name,type,location,mode:'standard',demo:true}),id,
+      setup:{service:'recent',secondHand:'no',symptoms:'no'}});
+    for(let i=0;i<(stage==='learning'?1:3);i++) {
+      state=addMeasurement(state,{machineId:id,features:normal,kind:'baseline',source:'synthetic'});
+      state.recordings.at(-1).createdAt=yesterday;
+    }
+    if(stage==='learning')continue;
+    for(let i=0;i<3;i++) {
+      state=addMeasurement(state,{machineId:id,features:stage==='normal'?normal:changed,kind:'monitor',source:'synthetic'});
+      if(i<2)state.recordings.at(-1).createdAt=yesterday;
+    }
+    const incident=state.incidents.find(row=>row.machineId===id);
+    if(!incident)continue;
+    incident.id='repair-'+id;
+    state=draftPlan(state,incident.id,{window:'After the evening shift',parts:'Inspect mounting and alignment first'});
+    if(stage==='approved'||stage==='verification')state=decidePlan(state,incident.id,'approve');
+    if(stage==='verification')state=completeRepair(state,incident.id,'Mounting tightened. Recheck at the same load.');
+  }
+  for(const machine of state.machines)machine.demo=false;
+  for(const recording of state.recordings)recording.simulation=true;
   return state;
 }
