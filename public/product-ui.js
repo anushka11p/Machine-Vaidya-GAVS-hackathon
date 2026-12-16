@@ -48,6 +48,10 @@ export function ownerSignInForm() {
     <label class="field">${t('Owner password')}<input name="password" type="password" autocomplete="current-password" required maxlength="256" autofocus></label>
     <label class="checkbox"><input type="checkbox" id="show-owner-password">${t('Show password')}</label>
     <button class="btn primary" type="submit">${t('Sign in')} ${icon('arrow')}</button>
+    <details class="sign-in-help">
+      <summary>${t('Contact team to get password')}</summary>
+      <p>${t('Tell the Machine Vaidya team which workshop you need to access.')}</p>
+    </details>
   </form>`;
 }
 

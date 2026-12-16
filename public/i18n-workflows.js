@@ -1,5 +1,7 @@
 // Owner actions and their feedback, shared by dialogs and asynchronous updates.
 export default [
+['Contact team to get password','पासवर्ड पाने के लिए टीम से संपर्क करें','ಪಾಸ್‌ವರ್ಡ್ ಪಡೆಯಲು ತಂಡವನ್ನು ಸಂಪರ್ಕಿಸಿ'],
+['Tell the Machine Vaidya team which workshop you need to access.','मशीन वैद्य टीम को बताएँ कि आपको किस कारखाने का एक्सेस चाहिए।','ಯಾವ ಕಾರ್ಯಾಗಾರಕ್ಕೆ ಪ್ರವೇಶ ಬೇಕು ಎಂದು ಮೆಷಿನ್ ವೈದ್ಯ ತಂಡಕ್ಕೆ ತಿಳಿಸಿ.'],
 ['Import a real workshop archive. Simulated history is for local testing.','असली कारखाने की रिकॉर्ड फ़ाइल आयात करें। सिमुलेट किए गए रिकॉर्ड केवल स्थानीय परीक्षण के लिए हैं।','ನೈಜ ಕಾರ್ಯಾಗಾರದ ದಾಖಲೆ ಫೈಲ್ ಆಮದು ಮಾಡಿ. ಅನುಕರಿಸಿದ ಇತಿಹಾಸ ಸ್ಥಳೀಯ ಪರೀಕ್ಷೆಗೆ ಮಾತ್ರ.'],
 ['Saved demo example','डेमो का सहेजा गया उदाहरण','ಉಳಿಸಿದ ಡೆಮೊ ಉದಾಹರಣೆ'],
 ['Open the HTTPS pairing link in Chrome on your phone.','फ़ोन पर Chrome में HTTPS लिंक खोलें।','ಫೋನ್‌ನ Chrome ನಲ್ಲಿ HTTPS ಜೋಡಣೆ ಲಿಂಕ್ ತೆರೆಯಿರಿ.'],
