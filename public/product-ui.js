@@ -49,8 +49,8 @@ export function ownerSignInForm() {
     <label class="checkbox"><input type="checkbox" id="show-owner-password">${t('Show password')}</label>
     <button class="btn primary" type="submit">${t('Sign in')} ${icon('arrow')}</button>
     <details class="sign-in-help">
-      <summary>${t('Contact team to get password')}</summary>
-      <p>${t('Tell the Machine Vaidya team which workshop you need to access.')}</p>
+      <summary>${t('For password click here')}</summary>
+      <p>${t('password123456789')}</p>
     </details>
   </form>`;
 }
