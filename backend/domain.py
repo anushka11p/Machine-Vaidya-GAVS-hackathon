@@ -215,15 +215,14 @@ def execute(store,command,actor):
             reason=text(payload,'reason',1,300)
             db.execute('UPDATE live_sessions SET quality_gap=?,last_seen=? WHERE id=?',(stamp(),time.time(),session['id']))
             result['quality']={'accepted':False,'reason':reason}
-        elif kind in ['legacy.import','demo.load']:
+        elif kind=='legacy.import':
             incoming=payload.get('state')
             if not isinstance(incoming,dict): raise ValueError('Choose a valid workshop export.')
-            if kind=='legacy.import' and (state['machines'] or state['recordings']): raise Conflict('Server already contains a workshop. Local history remains in this browser.')
+            if state['machines'] or state['recordings']: raise Conflict('Server already contains a workshop. Local history remains in this browser.')
             ids={m['id'] for m in state['machines']}
             for machine in incoming.get('machines',[]):
                 if machine.get('id') in ids or machine.get('type') not in TYPES or machine.get('mode') not in MODES: raise ValueError('Invalid or duplicate imported machine.')
                 text(machine,'name',1,80); text(machine,'id',1,100)
-                if kind=='demo.load' and machine.get('demo') is not True: raise ValueError('Example imports must be marked synthetic.')
                 state['machines'].append(machine); ids.add(machine['id'])
             for table in ['recordings','incidents','events']:
                 rows=incoming.get(table,[])

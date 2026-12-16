@@ -1,5 +1,5 @@
 import { t,setLanguage,localize } from './i18n.js';
-import { createMachine, addMeasurement, baselineFor, activeIncident, draftPlan, decidePlan, completeRepair, explanation, addEvent, MODES, TYPES } from './core.js';
+import { baselineFor, activeIncident, explanation, MODES, TYPES } from './core.js';
 import { extractFeatures,scoreFeatures } from './signal.js';
 import { loadState, getAudio } from './storage.js';
 import * as api from './client.js';
@@ -12,8 +12,6 @@ import { renderWorkshop, escapeHtml as e, icon } from './ui.js';
 const app=document.querySelector('#app'),dialog=document.querySelector('#dialog');
 const {entryView}=api;
 const pairEntry=entryView==='pair';
-const judgePassword=document.documentElement.dataset.judgePassword||'';
-const isJudge=()=>state?.access?.role==='viewer';
 let state,connection=null,search='',filter='all',machineView=matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter='all',busy=false,saving=false,capture=null,captured=null,captureMachineId=null,captureUrl=null,stopTimer=null,toastTimer=null,swReady=false,captureGeneration=0,modalOpener=null;
 let hostedAccess=api.hosted,devicesRefreshing=false;
 let deviceLanguage='';
@@ -53,14 +51,12 @@ function render() {
   let route=location.hash.slice(1)||'overview';
   if(['service','history','settings'].includes(route.split('/')[0]))route='machines';
   if(!['overview','machines','machine','listen','plans','devices','outbox'].includes(route.split('/')[0]))route='machines';
-  if(isJudge()&&route==='outbox')route='overview';
   if(location.hash!=='#'+route)history.replaceState(null,'','#'+route);
   const openDetails=app.dataset.route===route?[...app.querySelectorAll('details')].map(detail=>detail.open):[];
   const selected=liveSelected||route.split('/')[1]||state.machines[0]?.id;
-  const readOnly=isJudge();
   const pairRole=app.querySelector('#pair-role')?.value;
-  app.innerHTML=renderWorkshop({...state,settings:{...state.settings,language:language()}},{route,connection,search,filter,machineView:matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter,swReady,connected,pendingCount,readOnly,
-    productContent:route.startsWith('listen')?livePage(state,{selected,running:!!liveSession,starting:liveBusy,message:liveMessage,latest:liveLatest,count:liveCount,started:liveStarted,connected,phase:livePhase,readOnly}):route==='devices'?readOnly?`<div class="page-heading"><div><h1>${t('Phones & sensors')}</h1><p>${t('Phone pairing is managed by the workshop owner.')}</p></div></div>`:devicesPage(deviceInfo,connected):route==='outbox'?outboxPage(outbox,state):null});
+  app.innerHTML=renderWorkshop({...state,settings:{...state.settings,language:language()}},{route,connection,search,filter,machineView:matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter,swReady,connected,pendingCount,
+    productContent:route.startsWith('listen')?livePage(state,{selected,running:!!liveSession,starting:liveBusy,message:liveMessage,latest:liveLatest,count:liveCount,started:liveStarted,connected,phase:livePhase}):route==='devices'?devicesPage(deviceInfo,connected):route==='outbox'?outboxPage(outbox,state):null});
   const pairRoleSelect=app.querySelector('#pair-role');
   if(pairRoleSelect&&pairRole)pairRoleSelect.value=pairRole;
   if((liveSession||liveBusy)&&!route.startsWith('listen')) app.querySelector('main').insertAdjacentHTML('afterbegin',`<div class="sync-strip live-banner"><a class="text-link" href="#listen/${liveSelected}">${t(!liveSession?'Requesting microphone access…':livePhase==='calibrate'?'Learning normal':'Listening continues.')}</a><button class="btn" data-action="live-stop">${icon('close')}${t('Stop listening')}</button></div>`);
@@ -70,14 +66,9 @@ function render() {
   }
   const nextConsent=app.querySelector('#live-normal-confirm');
   if(nextConsent&&consent?.machine===app.querySelector('#live-machine')?.value&&consent.profile===nextConsent.dataset.profile)nextConsent.checked=true;
-  if(readOnly) {
-    for(const control of app.querySelectorAll('[data-action], form, .plan-actions')) {
-      if(!['logout','clear-filters'].includes(control.dataset.action))control.remove();
-    }
-  }
   if(state.access?.role==='operator') {
     app.querySelector('.sync-strip')?.insertAdjacentHTML('beforeend','<p class="small muted">Operator access · record audio and observations. An owner approves changes.</p>');
-    const ownerActions=['import-workshop','delete-machine','add-machine','setup-questions','mechanic-checked','approve','defer','repair','agent','agent-team','pair-code','revoke-device','load-demo','demo-pulse','verify-provider','review-alert','resume-alerts'];
+    const ownerActions=['import-workshop','delete-machine','add-machine','setup-questions','mechanic-checked','approve','defer','repair','agent','agent-team','pair-code','revoke-device','verify-provider','review-alert','resume-alerts'];
     for(const button of app.querySelectorAll('[data-action]')) if(ownerActions.includes(button.dataset.action)){button.disabled=true;button.title='Owner access required';}
     for(const form of app.querySelectorAll('form[data-form]')) if(['import-workshop','machine','setup','plan','repair','contact','quote','service','review-alert'].includes(form.dataset.form)) for(const control of form.elements){control.disabled=true;control.title='Owner access required';}
     for(const control of app.querySelectorAll('#operating-mode,#pair-role')){control.disabled=true;control.title='Owner access required';}
@@ -89,7 +80,7 @@ function render() {
     const detail=app.querySelector('.detail-grid');
     if(detail) {
       const mainColumn=detail.firstElementChild,sidebar=detail.querySelector('aside');
-      const controls=[...sidebar.children].filter(panel=>!panel.classList.contains('demo-controls'));
+      const controls=[...sidebar.children];
       const anchor=mainColumn.querySelector('.notice-panel')||mainColumn.firstElementChild;
       anchor.after(...controls);
     }
@@ -123,7 +114,6 @@ function render() {
 async function adopt(next,submittedForm=null) {
   if(state?.revision>next.revision&&state.backend==='sqlite') return;
   state={...next,access:next.access||state?.access};connected=true;
-  if(isJudge()){render();return;}
   try {await api.cacheState(next);}catch {if(!cacheWarned){cacheWarned=true;toast('Saved to the server. This browser could not update its offline cache; free browser storage before relying on offline recording.');}}
   if(submittedForm) formDrafts.delete(formKey(submittedForm));
   render();
@@ -364,7 +354,7 @@ async function handleAction(button) {
   }
   if(action==='local-login') {await api.request('/api/local-login',{method:'POST'});location.reload();return;}
   if(action==='logout') {
-    if(!isJudge()&&(await api.pendingPulses()).length)throw new Error('Send or remove pending recordings before logging out.');
+    if((await api.pendingPulses()).length)throw new Error('Send or remove pending recordings before logging out.');
     if(!confirm(t('Log out of this device?')))return;
     if(liveSession||liveBusy)await stopLive();
     await closeDialog();
@@ -516,7 +506,7 @@ document.addEventListener('click',async event=>{
   if(busy) {toast('Please wait for the current save or request to finish.');return;}busy=true;
   const previousError=dialog.open&&dialog.querySelector('#dialog-error');if(previousError) previousError.textContent='';
   const original=button.innerHTML,wasDisabled=button.disabled;
-  const pending=['save-pulse','export','request-storage','refresh-connection','approve','defer','demo-pulse','agent','agent-team','play-audio','verify-provider','transcribe-report','speak'].includes(button.dataset.action);
+  const pending=['save-pulse','export','request-storage','refresh-connection','approve','defer','agent','agent-team','play-audio','verify-provider','transcribe-report','speak'].includes(button.dataset.action);
   if(pending) {button.disabled=true;button.setAttribute('aria-busy','true');}
   try {await handleAction(button);}catch(error){reportError(error);}finally{busy=false;if(button.isConnected&&pending){button.disabled=wasDisabled;button.removeAttribute('aria-busy');if(!['agent','agent-team'].includes(button.dataset.action)) button.innerHTML=original;}}
 });
@@ -582,7 +572,7 @@ document.addEventListener('change',async event=>{
       setLanguage(deviceLanguage);
       if(!state){renderEntry();return;}
       render();
-      if(connected&&state.access?.role==='owner')await mutate('settings.language',{language:deviceLanguage});
+      if(connected&&state.access?.role!=='operator')await mutate('settings.language',{language:deviceLanguage});
       document.querySelector(`#${target.id}`)?.focus();return;
     }
     if(target.id==='machine-filter') {filter=target.value;render();document.querySelector('#machine-filter')?.focus();return;}
@@ -612,7 +602,7 @@ dialog.addEventListener('cancel',event=>{event.preventDefault();if(saving) toast
 window.addEventListener('hashchange',async()=>{
   if(location.hash==='#main') {document.querySelector('#main')?.focus();return;}
   if(dialog.open) await closeDialog();
-  if(!isJudge()&&location.hash==='#devices') await refreshDevices();
+  if(location.hash==='#devices') await refreshDevices();
   if(location.hash==='#outbox') outbox=await api.pendingPulses();
   if(location.hash.startsWith('#listen/')&&!liveSession) liveSelected=location.hash.split('/')[1];
   render();window.scrollTo(0,0);
@@ -676,13 +666,12 @@ function scheduleRefresh(force=false) {
 }
 // Some hosting proxies interrupt event streams while ordinary requests still work.
 // Confirm reachability with HTTP and poll at a bounded rate until streaming returns.
-setInterval(()=>{if(state&&!document.hidden&&(isJudge()||eventSource&&eventSource.readyState!==EventSource.OPEN))scheduleRefresh(true);},10000);
+setInterval(()=>{if(state&&!document.hidden&&eventSource&&eventSource.readyState!==EventSource.OPEN)scheduleRefresh(true);},10000);
 async function reconnect() {
   const shared=await api.workshop();
-  if(shared.access?.role==='viewer'){await adopt(shared);return;}
   if((!connected||liveNeedsRecovery)&&liveSession)await restoreLiveSession();
   await adopt(shared);await refreshConnection();await syncPending().catch(()=>{});watchWorkshop();
-  if(!isJudge()&&location.hash==='#devices') await refreshDevices();render();
+  if(location.hash==='#devices') await refreshDevices();render();
 }
 async function restoreLegacyAudio(shared) {
   for(const recording of shared.recordings) {
@@ -695,7 +684,7 @@ async function restoreLegacyAudio(shared) {
 function renderEntry() {
   setLanguage(language());
   app.innerHTML=hostedAccess&&!pairEntry?
-    `<main class="pair-screen"><img src="/icon.svg" width="48" height="48" alt=""><h1 class="mt-20">${t(judgePassword?'Workshop sign in':'Owner sign in')}</h1>${ownerSignInForm(judgePassword)}<p class="form-error" id="auth-error" role="alert" tabindex="-1"></p><a class="text-link mt-16" href="/?view=pair">${t('Pair this device')}</a></main>`:
+    `<main class="pair-screen"><img src="/icon.svg" width="48" height="48" alt=""><h1 class="mt-20">${t('Owner sign in')}</h1>${ownerSignInForm()}<p class="form-error" id="auth-error" role="alert" tabindex="-1"></p><a class="text-link mt-16" href="/?view=pair">${t('Pair this device')}</a></main>`:
     pairPage(language(),hostedAccess,entryView);
   localize(app);
   if(hostedAccess&&!pairEntry)app.querySelector('[autofocus]')?.focus();
@@ -723,7 +712,6 @@ async function boot() {
     let cache;
     try {
       let shared=await api.workshop();
-      if(shared.access?.role==='viewer'){await adopt(shared);return;}
       try {pendingCount=(await api.pendingPulses()).length;cache=await api.cachedState();}catch {}
       if(!hostedAccess&&!shared.machines.length) {
         const legacy=await loadState();
@@ -731,7 +719,7 @@ async function boot() {
       }
       await adopt(shared);await refreshConnection();await syncPending().catch(()=>{});watchWorkshop();
       restoreLegacyAudio(shared).catch(error=>toast('History is available. Some legacy audio still needs transfer from this browser: '+error.message));
-      if(!isJudge()&&location.hash==='#devices') await refreshDevices();render();
+      if(location.hash==='#devices') await refreshDevices();render();
     } catch(error) {
       if(error.status===401) {
         state=null;

@@ -1,12 +1,6 @@
 // Owner actions and their feedback, shared by dialogs and asynchronous updates.
 export default [
-['Workshop sign in','कारखाने में साइन इन करें','ಕಾರ್ಯಾಗಾರಕ್ಕೆ ಸೈನ್ ಇನ್ ಮಾಡಿ'],
-['Password','पासवर्ड','ಪಾಸ್‌ವರ್ಡ್'],
-['Judge password','निर्णायक का पासवर्ड','ತೀರ್ಪುಗಾರರ ಪಾಸ್‌ವರ್ಡ್'],
-['Opens a read-only workshop view.','कारखाने की जानकारी केवल देखने के लिए खुलती है।','ಕಾರ್ಯಾಗಾರದ ಮಾಹಿತಿಯನ್ನು ವೀಕ್ಷಿಸಲು ತೆರೆಯುತ್ತದೆ.'],
-['Judge access · Read-only','निर्णायक की पहुँच · केवल देखें','ತೀರ್ಪುಗಾರರ ಪ್ರವೇಶ · ವೀಕ್ಷಣೆ ಮಾತ್ರ'],
-['Phone pairing is managed by the workshop owner.','कारखाने के मालिक फ़ोन जोड़ते हैं।','ಕಾರ್ಯಾಗಾರದ ಮಾಲೀಕರು ಫೋನ್ ಜೋಡಿಸುತ್ತಾರೆ.'],
-
+['Import a real workshop archive. Simulated history is for local testing.','असली कारखाने की रिकॉर्ड फ़ाइल आयात करें। सिमुलेट किए गए रिकॉर्ड केवल स्थानीय परीक्षण के लिए हैं।','ನೈಜ ಕಾರ್ಯಾಗಾರದ ದಾಖಲೆ ಫೈಲ್ ಆಮದು ಮಾಡಿ. ಅನುಕರಿಸಿದ ಇತಿಹಾಸ ಸ್ಥಳೀಯ ಪರೀಕ್ಷೆಗೆ ಮಾತ್ರ.'],
 ['Saved demo example','डेमो का सहेजा गया उदाहरण','ಉಳಿಸಿದ ಡೆಮೊ ಉದಾಹರಣೆ'],
 ['Open the HTTPS pairing link in Chrome on your phone.','फ़ोन पर Chrome में HTTPS लिंक खोलें।','ಫೋನ್‌ನ Chrome ನಲ್ಲಿ HTTPS ಜೋಡಣೆ ಲಿಂಕ್ ತೆರೆಯಿರಿ.'],
 ['Enter the code, give the phone a name, and select Pair this device.','कोड डालें, फ़ोन का नाम लिखें और यह फ़ोन जोड़ें चुनें।','ಕೋಡ್ ನಮೂದಿಸಿ, ಫೋನ್‌ಗೆ ಹೆಸರು ನೀಡಿ ಮತ್ತು ಈ ಫೋನ್ ಜೋಡಿಸಿ ಆಯ್ಕೆಮಾಡಿ.'],

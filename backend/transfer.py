@@ -11,7 +11,7 @@ from .domain import MODES,TYPES,event,stamp,text
 from .store import Conflict,TABLES,fingerprint
 
 
-def import_archive(store,raw,actor):
+def import_archive(store,raw,actor,*,allow_simulated=True):
     if actor['role']!='owner':raise PermissionError('An owner must import workshop history.')
     archive_id='archive-'+hashlib.sha256(raw).hexdigest()
     digest=fingerprint({'actor':actor['id'],'archive':archive_id})
@@ -23,10 +23,14 @@ def import_archive(store,raw,actor):
         document=json.loads(archive.read('workshop.json'))
         if document.get('format')!='machine-vaidya-transfer-v1':raise ValueError('Choose a Machine Vaidya workshop archive.')
         incoming=document['state']
+        if not allow_simulated and incoming.get('settings',{}).get('presentation')=='submission-demo':
+            raise ValueError('Import a real workshop archive. Simulated history is for local testing.')
         for table in TABLES:
             rows=incoming.get(table,[])
             if not isinstance(rows,list) or len(rows)>10000:raise ValueError('Invalid workshop history.')
             ids=[text(row,'id',1,100) for row in rows]
+            if not allow_simulated and any(row.get('demo') or row.get('simulation') or row.get('source')=='synthetic' for row in rows):
+                raise ValueError('Import a real workshop archive. Simulated history is for local testing.')
             if len(ids)!=len(set(ids)):raise ValueError('Duplicate history IDs in archive.')
         machines={m['id']:m for m in incoming.get('machines',[])}
         for machine in machines.values():
