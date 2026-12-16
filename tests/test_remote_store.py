@@ -44,7 +44,23 @@ class LibsqlProductTests(product.ProductTests):
     def test_storage_errors_do_not_expose_credentials(self):
         import libsql
         store=self.app.state.store
-        with patch.object(store.remote.db,'execute',side_effect=libsql.Error('private-database-token')):
-            response=self.client.get('/api/health')
+        with patch.object(store.remote.driver,'connect',side_effect=libsql.Error('private-database-token')):
+            response=self.client.get('/api/ready')
         self.assertEqual(response.status_code,503)
         self.assertNotIn('private-database-token',response.text)
+
+    def test_remote_connections_do_not_survive_into_another_request(self):
+        remote=self.app.state.store.remote
+        with patch.object(remote.driver,'connect',wraps=remote.driver.connect) as connect:
+            for _ in range(2):
+                with remote.connect() as db:self.assertEqual(db.execute('SELECT 1').fetchone()[0],1)
+                self.assertIsNone(remote.db)
+            self.assertEqual(connect.call_count,2)
+
+    def test_busy_storage_returns_retryable_error_without_blocking_liveness(self):
+        from unittest.mock import Mock
+        lock=Mock();lock.acquire.return_value=False
+        with patch.object(self.app.state.store.remote,'lock',lock):
+            self.assertEqual(self.client.get('/api/ready').status_code,503)
+            self.assertEqual(self.client.get('/api/health').status_code,200)
+        lock.acquire.assert_called_once_with(timeout=3);lock.release.assert_not_called()

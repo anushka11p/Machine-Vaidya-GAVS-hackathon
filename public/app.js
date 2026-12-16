@@ -1,17 +1,19 @@
 import { t,setLanguage,localize } from './i18n.js';
-import { createMachine, addMeasurement, baselineFor, activeIncident, draftPlan, decidePlan, completeRepair, explanation, addEvent, MODES, TYPES } from './core.js';
+import { baselineFor, activeIncident, explanation, MODES, TYPES } from './core.js';
 import { extractFeatures,scoreFeatures } from './signal.js';
 import { loadState, getAudio } from './storage.js';
 import * as api from './client.js';
 import { listen } from './live.js';
 import { requestLocalAdvice } from './agents.js';
-import { livePage,devicesPage,pairPage,outboxPage } from './product-ui.js';
+import { livePage,devicesPage,pairPage,pairGuidance,outboxPage,ownerSignInForm,phonePairAddress } from './product-ui.js';
 import { decodeFile, startCapture } from './audio.js';
 import { renderWorkshop, escapeHtml as e, icon } from './ui.js';
 
 const app=document.querySelector('#app'),dialog=document.querySelector('#dialog');
+const {entryView}=api;
+const pairEntry=entryView==='pair';
 let state,connection=null,search='',filter='all',machineView=matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter='all',busy=false,saving=false,capture=null,captured=null,captureMachineId=null,captureUrl=null,stopTimer=null,toastTimer=null,swReady=false,captureGeneration=0,modalOpener=null;
-let hostedAccess=false,devicesRefreshing=false;
+let hostedAccess=api.hosted,devicesRefreshing=false;
 let deviceLanguage='';
 try {deviceLanguage=localStorage.getItem('mv-language')||'';}catch {}
 const language=()=>deviceLanguage||state?.settings?.language||'en';
@@ -23,6 +25,8 @@ let outbox=[],pendingRevision=0,refreshTimer=null,cacheWarned=false,qualityEpoch
 let liveRecovery=null;
 let liveNeedsRecovery=false;
 let livePhase='monitor';
+// Re-evaluate stale readings even when no new workshop event arrives.
+setInterval(()=>{if(state&&!document.hidden&&!busy&&!saving&&!syncing&&!liveSession&&!liveBusy&&!dialog.open)render();},60000);
 const pendingCommandIds=new Map();
 const formDrafts=new Map();
 const formKey=form=>`${form.dataset.form}/${form.dataset.id||''}`;
@@ -37,6 +41,7 @@ function toast(message) {
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>element.classList.remove('visible'),6500);
 }
 function render() {
+  if(!state)return;
   setLanguage(language());
   const previousConsent=app.querySelector('#live-normal-confirm');
   const consent=previousConsent?.checked?{machine:app.querySelector('#live-machine')?.value,profile:previousConsent.dataset.profile}:null;
@@ -48,8 +53,12 @@ function render() {
   if(!['overview','machines','machine','listen','plans','devices','outbox'].includes(route.split('/')[0]))route='machines';
   if(location.hash!=='#'+route)history.replaceState(null,'','#'+route);
   const openDetails=app.dataset.route===route?[...app.querySelectorAll('details')].map(detail=>detail.open):[];
+  const selected=liveSelected||route.split('/')[1]||state.machines[0]?.id;
+  const pairRole=app.querySelector('#pair-role')?.value;
   app.innerHTML=renderWorkshop({...state,settings:{...state.settings,language:language()}},{route,connection,search,filter,machineView:matchMedia('(min-width:900px)').matches?'table':'cards',historyFilter,swReady,connected,pendingCount,
-    productContent:route.startsWith('listen')?livePage(state,{selected:liveSelected||route.split('/')[1],running:!!liveSession,starting:liveBusy,message:liveMessage,latest:liveLatest,count:liveCount,started:liveStarted,connected,phase:livePhase}):route==='devices'?devicesPage(deviceInfo,connected):route==='outbox'?outboxPage(outbox,state):null});
+    productContent:route.startsWith('listen')?livePage(state,{selected,running:!!liveSession,starting:liveBusy,message:liveMessage,latest:liveLatest,count:liveCount,started:liveStarted,connected,phase:livePhase}):route==='devices'?devicesPage(deviceInfo,connected):route==='outbox'?outboxPage(outbox,state):null});
+  const pairRoleSelect=app.querySelector('#pair-role');
+  if(pairRoleSelect&&pairRole)pairRoleSelect.value=pairRole;
   if((liveSession||liveBusy)&&!route.startsWith('listen')) app.querySelector('main').insertAdjacentHTML('afterbegin',`<div class="sync-strip live-banner"><a class="text-link" href="#listen/${liveSelected}">${t(!liveSession?'Requesting microphone access…':livePhase==='calibrate'?'Learning normal':'Listening continues.')}</a><button class="btn" data-action="live-stop">${icon('close')}${t('Stop listening')}</button></div>`);
   if(!liveSession&&!liveBusy&&route.startsWith('listen')) {
     const station=app.querySelector('.listening-console'),anchor=station?.querySelector('.console-select');
@@ -59,9 +68,9 @@ function render() {
   if(nextConsent&&consent?.machine===app.querySelector('#live-machine')?.value&&consent.profile===nextConsent.dataset.profile)nextConsent.checked=true;
   if(state.access?.role==='operator') {
     app.querySelector('.sync-strip')?.insertAdjacentHTML('beforeend','<p class="small muted">Operator access · record audio and observations. An owner approves changes.</p>');
-    const ownerActions=['add-machine','setup-questions','mechanic-checked','approve','defer','repair','agent','agent-team','pair-code','revoke-device','load-demo','demo-pulse','verify-provider','review-alert','resume-alerts'];
+    const ownerActions=['import-workshop','delete-machine','add-machine','setup-questions','mechanic-checked','approve','defer','repair','agent','agent-team','pair-code','revoke-device','verify-provider','review-alert','resume-alerts'];
     for(const button of app.querySelectorAll('[data-action]')) if(ownerActions.includes(button.dataset.action)){button.disabled=true;button.title='Owner access required';}
-    for(const form of app.querySelectorAll('form[data-form]')) if(['machine','setup','plan','repair','contact','quote','service','review-alert'].includes(form.dataset.form)) for(const control of form.elements){control.disabled=true;control.title='Owner access required';}
+    for(const form of app.querySelectorAll('form[data-form]')) if(['import-workshop','machine','setup','plan','repair','contact','quote','service','review-alert'].includes(form.dataset.form)) for(const control of form.elements){control.disabled=true;control.title='Owner access required';}
     for(const control of app.querySelectorAll('#operating-mode,#pair-role')){control.disabled=true;control.title='Owner access required';}
   }
   if(compactLayout) {
@@ -71,7 +80,7 @@ function render() {
     const detail=app.querySelector('.detail-grid');
     if(detail) {
       const mainColumn=detail.firstElementChild,sidebar=detail.querySelector('aside');
-      const controls=[...sidebar.children].filter(panel=>!panel.classList.contains('demo-controls'));
+      const controls=[...sidebar.children];
       const anchor=mainColumn.querySelector('.notice-panel')||mainColumn.firstElementChild;
       anchor.after(...controls);
     }
@@ -340,6 +349,31 @@ async function stopLive(message='Listening stopped. Saved readings remain in you
 
 async function handleAction(button) {
   const action=button.dataset.action,id=button.dataset.id;
+  if(action==='import-workshop') {
+    modal('Import history',`<form class="stack" data-form="import-workshop"><p>${t('Add machines and their recordings. Existing history stays unchanged.')}</p><label class="field">${t('Workshop archive')}<input name="archive" type="file" accept=".zip,application/zip"></label><details><summary>${t('Or paste a transfer code')}</summary><label class="field mt-16">${t('Transfer code')}<textarea name="transferCode" rows="3" maxlength="4194304" autocomplete="off" spellcheck="false"></textarea></label></details><div class="dialog-actions"><button class="btn" type="button" data-action="close-dialog">${t('Cancel')}</button><button class="btn primary" type="submit">${t('Import history')}</button></div></form>`);return;
+  }
+  if(action==='local-login') {await api.request('/api/local-login',{method:'POST'});location.reload();return;}
+  if(action==='logout') {
+    if((await api.pendingPulses()).length)throw new Error('Send or remove pending recordings before logging out.');
+    if(!confirm(t('Log out of this device?')))return;
+    if(liveSession||liveBusy)await stopLive();
+    await closeDialog();
+    await api.request('/api/logout',{method:'POST'});
+    eventSource?.close();clearTimeout(refreshTimer);state=null;connected=false;
+    formDrafts.clear();pendingCommandIds.clear();
+    await api.clearCachedState();
+    if(hostedAccess){location.replace('/#overview');location.reload();return;}
+    location.reload();return;
+  }
+  if(action==='delete-machine') {
+    const machine=machineById(id);if(!machine)return;
+    if((await api.pendingPulses()).some(p=>p.machineId===id))throw new Error('Send or remove this machine’s pending recordings before deleting it.');
+    if(!confirm(t('Delete {name} and all its recordings and repair history? This cannot be undone.',{name:machine.name})))return;
+    if((liveSession||liveBusy)&&liveSelected===id)await stopLive();
+    await mutate('machine.delete',{id,confirmed:true});
+    if(liveSelected===id)liveSelected='';
+    location.hash='machines';render();toast('Machine deleted.');return;
+  }
   if(action==='verify-provider') {
     const result=await (await api.request('/api/connections/'+encodeURIComponent(button.dataset.provider)+'/verify',{method:'POST',signal:AbortSignal.timeout(180000)})).json();
     await refreshConnection();render();toast(result.status==='verified'?'Local processing check succeeded.':result.message||'Local processing needs attention.');return;
@@ -361,7 +395,8 @@ async function handleAction(button) {
   if(action==='refresh-devices') {await refreshDevices();render();return;}
   if(action==='pair-code') {
     const result=await mutate('device.pair',{role:document.querySelector('#pair-role')?.value||'owner'});
-    modal('Pair your phone',`<p>Enter this single-use code on your phone within five minutes.</p><div class="pair-code">${e(result.pairing.code)}</div><p class="muted">${t(result.pairing.role==='owner'?'Owner':'Operator')} · ${t('Open the phone address shown under Phones.')}</p><button class="btn primary" data-action="close-dialog">Done</button>`);return;
+    const address=phonePairAddress(deviceInfo);
+    modal('Pair your phone',`<p>Enter this single-use code on your phone within five minutes.</p><div class="pair-code">${e(result.pairing.code)}</div><p class="muted">${t(result.pairing.role==='owner'?'Owner':'Operator')} · ${t('Open the phone address shown under Phones.')}</p>${address?`<p><a class="text-link" translate="no" href="${e(address)}" target="_blank" rel="noopener">${e(address)}</a></p>`:''}<button class="btn primary" data-action="close-dialog">Done</button>`);return;
   }
   if(action==='revoke-device') {await mutate('device.revoke',{id});await refreshDevices();render();toast('Device access revoked. Its live sessions have ended.');return;}
   if(action==='voice-report') {
@@ -471,20 +506,34 @@ document.addEventListener('click',async event=>{
   if(busy) {toast('Please wait for the current save or request to finish.');return;}busy=true;
   const previousError=dialog.open&&dialog.querySelector('#dialog-error');if(previousError) previousError.textContent='';
   const original=button.innerHTML,wasDisabled=button.disabled;
-  const pending=['save-pulse','export','request-storage','refresh-connection','approve','defer','demo-pulse','agent','agent-team','play-audio','verify-provider','transcribe-report','speak'].includes(button.dataset.action);
+  const pending=['save-pulse','export','request-storage','refresh-connection','approve','defer','agent','agent-team','play-audio','verify-provider','transcribe-report','speak'].includes(button.dataset.action);
   if(pending) {button.disabled=true;button.setAttribute('aria-busy','true');}
   try {await handleAction(button);}catch(error){reportError(error);}finally{busy=false;if(button.isConnected&&pending){button.disabled=wasDisabled;button.removeAttribute('aria-busy');if(!['agent','agent-team'].includes(button.dataset.action)) button.innerHTML=original;}}
 });
 document.addEventListener('submit',async event=>{
   const form=event.target.closest('[data-form]');if(!form) return;event.preventDefault();if(busy) return;
   if(!form.reportValidity()) return;
+  if(form.dataset.form==='owner-login'){const error=document.querySelector('#auth-error');if(error)error.textContent='';}
   busy=true;const submit=form.querySelector('[type="submit"]');if(submit) submit.disabled=true;
   const fields=Object.fromEntries(new FormData(form));
   try {
-    if(form.dataset.form==='owner-login') {
-      await api.request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:fields.password})});form.reset();location.reload();return;
+    if(form.dataset.form==='import-workshop') {
+      let archive=form.elements.archive.files[0];
+      if(!archive&&fields.transferCode?.trim()) {
+        try {archive=new Blob([Uint8Array.from(atob(fields.transferCode.replace(/\s/g,'')),char=>char.charCodeAt(0))],{type:'application/zip'});}
+        catch {throw new Error('The transfer code is invalid. Copy it again or choose the archive file.');}
+      }
+      if(!archive)throw new Error('Choose a workshop archive.');
+      if(submit)submit.textContent=t('Importing history…');
+      const result=await(await api.request('/api/workshop/import',{method:'POST',headers:{'Content-Type':'application/zip'},body:archive,signal:AbortSignal.timeout(180000)})).json();
+      await adopt(result.state);await closeDialog();location.hash='overview';render();toast('Workshop history imported.');return;
+    } else if(form.dataset.form==='owner-login') {
+      await api.request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:fields.password})});form.reset();
+      if(location.search)location.replace('/'+(location.hash||'#overview'));else location.reload();
+      return;
     } else if(form.dataset.form==='pair') {
-      await api.request('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});location.reload();return;
+      await api.request('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});
+      location.replace('/#overview');return;
     } else if(form.dataset.form==='machine') {
       const result=await mutate('machine.create',fields);
       await closeDialog();location.hash='machine/'+result.machine.id;toast('Machine added to the server. Start with confirmed normal recordings.');
@@ -505,19 +554,23 @@ document.addEventListener('submit',async event=>{
     } else if(form.dataset.form==='service') {
       await mutate('service.confirm',fields,form);toast('Confirmed service recorded. No external message was sent.');
     }
-  } catch(error) {reportError(error);} finally {busy=false;if(submit) submit.disabled=false;}
+  } catch(error) {reportError(error);} finally {busy=false;if(submit){submit.disabled=false;if(form.dataset.form==='import-workshop')submit.textContent=t('Import history');}}
 });
 document.addEventListener('change',async event=>{
   const target=event.target;
   try {
     const form=target.closest('form[data-form]');if(form&&app.contains(form)) rememberDraft(form);
+    if(target.id==='show-owner-password') {
+      target.form.elements.password.type=target.checked?'text':'password';
+      return;
+    }
     if(target.name==='capture-kind') {updateCapturePurpose();return;}
     if(target.id==='history-filter') {historyFilter=target.value;render();document.querySelector('#history-filter')?.focus();return;}
     if(target.id==='live-machine') {liveSelected=target.value;liveLatest=null;const consent=app.querySelector('#live-normal-confirm');if(consent)consent.checked=false;render();return;}
     if(['header-language','settings-language','entry-language'].includes(target.id)) {
       deviceLanguage=target.value;try {localStorage.setItem('mv-language',deviceLanguage);}catch {}
       setLanguage(deviceLanguage);
-      if(!state){app.innerHTML=pairPage(deviceLanguage,hostedAccess);localize(app);return;}
+      if(!state){renderEntry();return;}
       render();
       if(connected&&state.access?.role!=='operator')await mutate('settings.language',{language:deviceLanguage});
       document.querySelector(`#${target.id}`)?.focus();return;
@@ -608,7 +661,7 @@ function scheduleRefresh(force=false) {
   refreshTimer=setTimeout(async()=>{
     if(busy||saving||syncing){scheduleRefresh(force);return;}
     try {await adopt(await api.workshop());if(pendingRevision<=(state?.revision??0))pendingRevision=0;else scheduleRefresh();}
-    catch(error){if(error.status===401){eventSource?.close();if(liveCapture)await stopLive('Device access ended.');app.innerHTML=pairPage();}else{connected=false;render();}}
+    catch(error){if(error.status===401){eventSource?.close();if(liveCapture)await stopLive('Device access ended.');state=null;connected=false;await api.clearCachedState();renderEntry();}else{connected=false;render();}}
   },300);
 }
 // Some hosting proxies interrupt event streams while ordinary requests still work.
@@ -617,7 +670,7 @@ setInterval(()=>{if(state&&!document.hidden&&eventSource&&eventSource.readyState
 async function reconnect() {
   const shared=await api.workshop();
   if((!connected||liveNeedsRecovery)&&liveSession)await restoreLiveSession();
-  await adopt(shared);await refreshConnection();await syncPending();watchWorkshop();
+  await adopt(shared);await refreshConnection();await syncPending().catch(()=>{});watchWorkshop();
   if(location.hash==='#devices') await refreshDevices();render();
 }
 async function restoreLegacyAudio(shared) {
@@ -628,24 +681,55 @@ async function restoreLegacyAudio(shared) {
   }
 }
 
+function renderEntry() {
+  setLanguage(language());
+  app.innerHTML=hostedAccess&&!pairEntry?
+    `<main class="pair-screen"><img src="/icon.svg" width="48" height="48" alt=""><h1 class="mt-20">${t('Owner sign in')}</h1>${ownerSignInForm()}<p class="form-error" id="auth-error" role="alert" tabindex="-1"></p><a class="text-link mt-16" href="/?view=pair">${t('Pair this device')}</a></main>`:
+    pairPage(language(),hostedAccess,entryView);
+  localize(app);
+  if(hostedAccess&&!pairEntry)app.querySelector('[autofocus]')?.focus();
+}
+
 async function boot() {
   try {
-    pendingCount=(await api.pendingPulses()).length;
-    const cache=await api.cachedState();
-    if(cache) {state=cache;render();}
+    if(pairEntry) {
+      // Connection metadata controls help links, not whether a phone can enter its code.
+      hostedAccess=null;
+      renderEntry();
+      api.request('/api/access').then(response=>response.json()).then(access=>{
+        if(typeof access?.hosted!=='boolean')return;
+        hostedAccess=access.hosted;
+        const guidance=app.querySelector('[data-pair-guidance]');
+        if(guidance){guidance.innerHTML=pairGuidance(hostedAccess);localize(guidance);}
+      }).catch(()=>{});
+      return;
+    }
+    if(entryView&&!['owner','workshop'].includes(entryView)) {
+      const url=new URL(location.href);
+      url.searchParams.delete('view');
+      history.replaceState(null,'',url);
+    }
+    let cache;
     try {
       let shared=await api.workshop();
-      if(!shared.machines.length) {
+      try {pendingCount=(await api.pendingPulses()).length;cache=await api.cachedState();}catch {}
+      if(!hostedAccess&&!shared.machines.length) {
         const legacy=await loadState();
         if(legacy?.machines?.length) {const imported=await api.command('legacy.import',{state:legacy});shared=imported.state;}
       }
-      await adopt(shared);await refreshConnection();await syncPending();watchWorkshop();
+      await adopt(shared);await refreshConnection();await syncPending().catch(()=>{});watchWorkshop();
       restoreLegacyAudio(shared).catch(error=>toast('History is available. Some legacy audio still needs transfer from this browser: '+error.message));
       if(location.hash==='#devices') await refreshDevices();render();
     } catch(error) {
-      if(error.status===401) {state=null;try {hostedAccess=(await(await api.request('/api/access')).json()).hosted;}catch {}setLanguage(language());app.innerHTML=pairPage(language(),hostedAccess);localize(app);return;}
+      if(error.status===401) {
+        state=null;
+        await api.clearCachedState().catch(()=>{});
+        renderEntry();
+        return;
+      }
+      if(!cache) {try {cache=await api.cachedState();pendingCount=(await api.pendingPulses()).length;}catch {}}
       if(!cache) throw error;
-      connected=false;toast('Server unavailable. Showing the last synchronized workshop. Saved pulse rounds can be queued offline.');render();
+      state=cache;connected=false;toast('Server unavailable. Showing the last synchronized workshop. Saved pulse rounds can be queued offline.');render();
     }
     if('serviceWorker' in navigator) {
       try {await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;swReady=true;render();}

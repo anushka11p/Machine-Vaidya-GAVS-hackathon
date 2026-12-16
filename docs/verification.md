@@ -1,5 +1,22 @@
 # Current verification record
 
+## Submission preparation — 14 December 2026
+
+Pulled upstream `main` at `8c8ee42` (floor view, daily checks and baseline-health questions), then prepared the local `video/submission-ready` branch. The normal workshop remains separate from the submission workshop.
+
+- **32 JavaScript tests passed.** Added checks for load-specific daily counts, persisted activity outside the bounded recording snapshot, and the translated demo label.
+- **97 backend tests passed** with networking disabled in the Linux deployment runtime under a 512 MiB memory limit, including the actual libSQL SDK contracts. These test cloud transport through a local SDK contract fixture; this run does not claim a new public Render deployment.
+- The complete browser journey passed: real AudioWorklet PCM analysis, normal learning, persistent changes, repair approval and verification, voice reports, offline replay, recovery/cancellation, pairing and responsive layouts. Evidence: `test-results/product-1797270776270`.
+- English/Hindi/Kannada workflow checks passed: `test-results/language-1797269396777`. The submission browser also checks its translated label, setup editing, mechanic confirmation, vehicle registration, post-repair verification, 24 responsive routes and stale-status refresh after 31 simulated minutes: `test-results/submission-1797270974601`.
+- The prepared local workshop generated an actual Lyzr proposal successfully. eSpeak NG returned valid English, Hindi and Kannada WAV explanations, and Whisper transcribed an English generated worker report. Machine-generated transcripts remain reviewable.
+- Fixed daily checks counting a different operating load. Added a durable per-day/session ledger and schema migration so daily history survives the 120-window UI snapshot limit. Tests cover migration and restart without duplicate counts.
+- Machine status is re-evaluated while idle so an old normal reading cannot remain green indefinitely without another workshop event.
+- Actual preview health and strict-CA Android HTTPS both return 200. Its six machines, 29 recordings and paired device are preserved. The separate video dashboard is at `http://localhost:51874/#overview`; all demo screens are visibly marked as simulated audio.
+
+The physical Android microphone test and industrial/native-speaker accuracy remain separate field checks. The submission fixture is not factory evidence. See [the recording walkthrough](submission-video.md).
+
+## Earlier deployment evidence
+
 The approved interface uses Cherry #670626 and Warm Ivory #F7F1EA, with Overview, Machines, Listen, Repairs and Phones. The restored Overview summarizes real machines only. Demo controls, separate maintenance/settings/global timeline pages and technical scores are outside the current visible flow by the user's explicit simplification request. Historical backend records are preserved.
 
 | Requirement | Executed evidence | Result |
@@ -30,7 +47,7 @@ The original repository had only the idea README. The complete app is prepared l
 - `Dockerfile.free` uses pinned CTranslate2 Whisper base CPU int8, one worker, no PyTorch/Transformers, and eSpeak NG. Isolated constrained tests completed at 387.44 MiB peak for the full three-language synthetic run under 512 MiB/no swap/0.1 CPU. A 27.49-second English report peaked at 404.96 MiB. Production PORT startup succeeded at 0.1 CPU.
 - English generated speech was transcribed correctly. Hindi/Kannada robotic speech produced unreliable results; wrong-script transcripts are rejected, original audio is retained, and the error advises retrying or entering a note. Native human recognition accuracy remains unverified. All three TTS languages produced valid WAVs.
 - `tests/test_remote_store.py` runs 23 product/transaction/row/error contracts against the actual libSQL SDK SQL engine, with only cloud transport simulated. These pass. Real cloud startup, authentication and reads now work. A 30-second, 48 kHz original WAV (2,880,044 bytes) was committed through the actual SDK to Turso, read through an independent connection with an identical SHA-256, then removed. Hosted owner sign-in survived the actual Render service replacement. The physical Android test was deferred by the user.
-- Remote snapshots are read in two SQL queries, preserve row ordering, and avoid per-record unchanged-row queries. Remote writes commit to the primary; a storage outage returns 503 and original audio can be queued/replayed using its idempotency key. Worker voice reports are committed to IndexedDB before the first send, including the original WAV, command ID and capture time.
+- Remote record snapshots use two SQL queries, preserve row ordering, and avoid per-record unchanged-row queries. One additional indexed query supplies durable daily-check totals. Remote writes commit to the primary; a storage outage returns 503 and original audio can be queued/replayed using its idempotency key. Worker voice reports are committed to IndexedDB before the first send, including the original WAV, command ID and capture time.
 - Seven async-storage regressions verify that synchronous SQL stays off the ASGI event loop in uploads, authentication, provider requests and streaming updates. They also verify exactly-once voice replay, original WAV preservation, capture-time boundaries and compatibility with earlier voice-request fingerprints.
 - The native workstation keeps SQLite and existing devices/recordings. Render Free has no disk and requires explicit Turso credentials rather than falling back silently to local-only storage.
 

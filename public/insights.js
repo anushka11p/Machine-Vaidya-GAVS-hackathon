@@ -68,9 +68,10 @@ export function setupHealth(state, machine) {
 
 // One "check" is a single uploaded or recorded pulse, or one live listening session.
 export function checksOnDay(state, machine, day) {
+  if(Array.isArray(state.dailyChecks))return state.dailyChecks.find(row=>row.machineId===machine.id&&row.mode===machine.mode&&row.day===day)?.count||0;
   const seen = new Set();
   for (const r of state.recordings) {
-    if (r.machineId !== machine.id || r.kind !== 'monitor' || dayKey(timeOf(r)) !== day) continue;
+    if (r.machineId !== machine.id || r.mode !== machine.mode || r.kind !== 'monitor' || dayKey(timeOf(r)) !== day) continue;
     seen.add(r.sessionId || r.id);
   }
   return seen.size;

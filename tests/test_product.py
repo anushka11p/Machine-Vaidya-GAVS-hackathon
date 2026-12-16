@@ -278,4 +278,76 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(len(self.client.get('/api/workshop').json()['recordings']),4)
 
 
+    def test_machine_delete_removes_its_history_and_audio_only(self):
+        machine=self.machine('Delete me');other=self.machine('Keep me')
+        self.calibrate(machine);self.calibrate(other)
+        for _ in range(3):self.pulse(machine,'monitor',1800)
+        self.command('quote.create',{'machineId':machine,'dealer':'Dealer','part':'Bearing','price':100,'stock':1})
+        response=self.command('machine.delete',{'id':machine,'confirmed':True},'delete-once')
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(self.command('machine.delete',{'id':machine,'confirmed':True},'delete-once').status_code,200)
+        state=self.client.get('/api/workshop').json()
+        self.assertEqual([m['id'] for m in state['machines']],[other])
+        for table in ['recordings','incidents','events','quotes','services','dailyChecks']:
+            self.assertFalse(any(row.get('machineId')==machine for row in state[table]),table)
+        with self.app.state.store.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM recordings WHERE machine_id=?',(machine,)).fetchone()[0],0)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM audio').fetchone()[0],3)
+        self.assertEqual(self.pulse(machine).status_code,409)
+
+    def test_delete_requires_owner_confirmation_and_stopped_monitoring(self):
+        machine=self.machine()
+        self.assertEqual(self.command('machine.delete',{'id':machine}).status_code,422)
+        started=self.command('live.start',{'machineId':machine,'mode':'standard','learnNormal':True,'confirmedNormal':True}).json()['session']
+        self.assertEqual(self.command('machine.delete',{'id':machine,'confirmed':True}).status_code,409)
+        pairing=self.command('device.pair',{'role':'operator'}).json()['pairing']
+        phone=TestClient(self.app,base_url='http://localhost',client=('192.168.1.4',1234))
+        phone.post('/api/pair',json={'code':pairing['code'],'name':'Operator'})
+        denied=phone.post('/api/commands',json={'id':'operator-delete','kind':'machine.delete','payload':{'id':machine,'confirmed':True}})
+        self.assertEqual(denied.status_code,403);phone.close()
+        self.command('live.stop',{'id':started['id']})
+        self.assertEqual(self.command('machine.delete',{'id':machine,'confirmed':True}).status_code,200)
+
+    def test_local_logout_stays_signed_out_until_explicit_reentry(self):
+        machine=self.machine()
+        self.assertEqual(self.client.post('/api/logout').status_code,200)
+        self.assertEqual(self.client.get('/api/workshop').status_code,401)
+        self.assertEqual(self.command('machine.observe',{'id':machine,'note':'Blocked after logout'}).status_code,401)
+        self.assertEqual(self.client.post('/api/local-login').status_code,200)
+        self.assertEqual(self.client.get('/api/workshop').status_code,200)
+
+    def test_archive_merge_preserves_existing_history_audio_and_provenance(self):
+        from scripts.export_workshop import export_archive
+        source=self.machine('Local recording machine');self.calibrate(source)
+        self.pulse(source,'monitor')
+        with self.app.state.store.transaction() as db:
+            state=self.app.state.store.state(db)
+            for row in state['recordings']:row['simulation']=True
+            state['settings']['presentation']='submission-demo';self.app.state.store.save(db,state)
+        archive=Path(self.folder.name)/'transfer.zip';export_archive(self.app.state.store,archive)
+        if hasattr(self,'local_path'):self.local_path=str(Path(self.folder.name)/'destination.sqlite3')
+        destination=create_app(Path(self.folder.name)/'destination.sqlite3',config_path=Path(self.folder.name)/'.env')
+        target=TestClient(destination,base_url='http://localhost',client=('127.0.0.1',1234));target.get('/api/workshop')
+        target.post('/api/commands',json={'id':'keep','kind':'machine.create','payload':{'name':'Existing machine','type':'Fan','mode':'standard'}})
+        response=target.post('/api/workshop/import',content=archive.read_bytes())
+        self.assertEqual(response.status_code,200,response.text);state=response.json()['state']
+        self.assertEqual(len(state['machines']),2);self.assertEqual(len(state['recordings']),4)
+        self.assertTrue(all(r['simulation'] for r in state['recordings']))
+        self.assertNotIn('presentation',state['settings'])
+        self.assertEqual(sum(r['count'] for r in state['dailyChecks']),1)
+        audio_id=state['recordings'][0]['audioId']
+        self.assertEqual(target.get('/api/audio/'+audio_id).content,self.client.get('/api/audio/'+audio_id).content)
+        response=target.post('/api/workshop/import',content=archive.read_bytes())
+        self.assertEqual(response.status_code,200,response.text);self.assertEqual(len(response.json()['state']['machines']),2)
+        target.close()
+
+    def test_archive_requires_owner_and_invalid_archive_does_not_change_history(self):
+        machine=self.machine();before=self.client.get('/api/workshop').json()
+        self.assertEqual(self.client.post('/api/workshop/import',content=b'not-an-archive').status_code,422)
+        self.assertEqual(self.client.get('/api/workshop').json()['revision'],before['revision'])
+        pairing=self.command('device.pair',{'role':'operator'}).json()['pairing']
+        phone=TestClient(self.app,base_url='http://localhost',client=('192.168.1.4',1234))
+        phone.post('/api/pair',json={'code':pairing['code'],'name':'Operator'})
+        self.assertEqual(phone.post('/api/workshop/import',content=b'not-an-archive').status_code,403);phone.close()
+
 if __name__=='__main__': unittest.main()

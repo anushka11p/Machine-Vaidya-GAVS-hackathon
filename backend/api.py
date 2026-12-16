@@ -140,6 +140,7 @@ def create_app(db_path=None,config_path=None):
     def is_local(request): return not production and request.client and request.client.host in ['127.0.0.1','::1'] and request.url.hostname in ['127.0.0.1','localhost','::1']
 
     def actor(request):
+        if request.cookies.get('mv_signed_out')=='1':return None
         token=request.cookies.get('mv_device','')
         if token and secrets.compare_digest(token,local_token) and is_local(request): return {'id':'desktop','name':'Workshop desktop','role':'owner'}
         if request.headers.get('Authorization','').startswith('Bearer '): token=request.headers['Authorization'][7:]
@@ -156,7 +157,12 @@ def create_app(db_path=None,config_path=None):
         return who
 
     @app.get('/api/health')
-    def health():
+    async def health():
+        # Render's liveness probe must not queue behind a remote SQL transaction.
+        return {'status':'ok','storage':storage,'version':'0.2.0','time':stamp()}
+
+    @app.get('/api/ready')
+    def ready():
         with store.connect() as db: db.execute('SELECT 1').fetchone()
         return {'status':'ok','storage':storage,'version':'0.2.0','time':stamp()}
 
@@ -183,6 +189,27 @@ def create_app(db_path=None,config_path=None):
         with store.transaction() as db:db.execute('INSERT INTO devices VALUES (?,?,?,?,?,?,?,?)',(device_id,'Workshop owner','owner',fingerprint(token.encode()),now,now+30*86400,0,now))
         response=JSONResponse({'device':{'id':device_id,'name':'Workshop owner','role':'owner'}})
         response.set_cookie('mv_device',token,httponly=True,samesite='strict',secure=True,max_age=30*86400)
+        response.delete_cookie('mv_signed_out')
+        return response
+
+    @app.post('/api/logout')
+    def logout(request:Request):
+        who=actor(request)
+        if who:
+            with store.transaction() as db:
+                db.execute('UPDATE devices SET revoked=1 WHERE id=?',(who['id'],))
+                db.execute("UPDATE live_sessions SET status='stopped' WHERE device_id=? AND status IN ('listening','calibrating')",(who['id'],))
+        response=JSONResponse({'signedOut':True})
+        response.delete_cookie('mv_device')
+        response.set_cookie('mv_signed_out','1',httponly=True,samesite='strict',secure=request.url.scheme=='https',max_age=30*86400)
+        return response
+
+    @app.post('/api/local-login')
+    def local_login(request:Request):
+        if not is_local(request):raise PermissionError('Open the workshop on this desktop to sign in locally.')
+        response=JSONResponse({'signedIn':True})
+        response.delete_cookie('mv_signed_out')
+        response.set_cookie('mv_device',local_token,httponly=True,samesite='strict')
         return response
 
     @app.post('/api/connections/{provider}/verify')
@@ -216,13 +243,17 @@ def create_app(db_path=None,config_path=None):
 
     @app.get('/api/workshop')
     def workshop(request:Request):
-        if is_local(request) and not actor(request):
+        if is_local(request) and not actor(request) and request.cookies.get('mv_signed_out')!='1':
             response=JSONResponse({**store.state(),'access':{'id':'desktop','name':'Workshop desktop','role':'owner'}}); response.set_cookie('mv_device',local_token,httponly=True,samesite='strict',secure=request.url.scheme=='https'); return response
         who=require(request)
         return {**store.state(),'access':who}
 
     @app.post('/api/commands')
-    def command(command:Command,request:Request): return execute(store,command.model_dump(),require(request))
+    def command(command:Command,request:Request):
+        who=require(request)
+        if production and command.kind=='legacy.import':
+            raise PermissionError('Use a workshop archive to import history on the hosted workshop.')
+        return execute(store,command.model_dump(),who)
 
     @app.post('/api/pair')
     def pair(pair:Pair,request:Request):
@@ -237,6 +268,7 @@ def create_app(db_path=None,config_path=None):
             db.execute('INSERT INTO devices VALUES (?,?,?,?,?,?,?,?)',(device['id'],device['name'],device['role'],fingerprint(token.encode()),now,now+30*86400,0,now))
             db.execute('DELETE FROM pair_codes WHERE hash=?',(code['hash'],))
         response=JSONResponse({'device':device,'expiresAt':now+30*86400})
+        response.delete_cookie('mv_signed_out')
         response.set_cookie('mv_device',token,httponly=True,samesite='strict',secure=request.url.scheme=='https',max_age=30*86400)
         return response
 
@@ -304,8 +336,7 @@ def create_app(db_path=None,config_path=None):
                 if session['status']=='offline_import': db.execute('UPDATE live_sessions SET created_at=MIN(created_at,?),last_seen=? WHERE id=?',(captured_time-features['duration'],time.time(),offline_session))
                 quality_gap=session['quality_gap']
             source=request.headers.get('x-pulse-source','upload')
-            if source not in ['microphone','upload','synthetic']: raise ValueError('Invalid pulse source.')
-            if source=='synthetic' and who['role']!='owner': raise PermissionError('Owner access required for examples.')
+            if source not in ['microphone','upload']: raise ValueError('Invalid pulse source.')
             audio_id=uid(); recording=add_pulse(state,machine_id,features,kind,mode,source,audio_id,session_id or offline_session,who['id'],captured_at,quality_gap,request.headers.get('x-verification-confirmed')=='true',quality_epoch)
             if session_id and kind=='baseline':
                 from .domain import normal_rows
@@ -390,6 +421,14 @@ def create_app(db_path=None,config_path=None):
         require(request)
         return JSONResponse({'format':'machine-vaidya-history-v2','exportedAt':stamp(),'includesAudio':False,'state':store.state(full=True)},headers={'Content-Disposition':'attachment; filename="machine-vaidya-history.json"'})
 
+    @app.post('/api/workshop/import')
+    async def import_workshop(request:Request):
+        who=await asyncio.to_thread(require,request)
+        if who['role']!='owner':raise PermissionError('An owner must import workshop history.')
+        raw=await bounded_body(request,30*1024*1024)
+        from .transfer import import_archive
+        return await asyncio.to_thread(import_archive,store,raw,who,allow_simulated=not production)
+
     @app.get('/mobile-ca.crt')
     def certificate():
         file=ROOT/'data'/'tls'/'machine-vaidya-ca.crt'
@@ -399,6 +438,8 @@ def create_app(db_path=None,config_path=None):
     def static(path:str):
         file=PUBLIC/('index.html' if not path else path)
         if file.resolve().parent!=PUBLIC or not file.is_file() or file.name.startswith('.'): return JSONResponse({'error':'File not found.'},404)
+        if production and file.name=='index.html':
+            return Response(file.read_text(encoding='utf-8').replace('<html lang="en">','<html lang="en" data-hosted>'),media_type='text/html')
         return FileResponse(file,media_type={'.js':'text/javascript','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'}.get(file.suffix))
 
     return app

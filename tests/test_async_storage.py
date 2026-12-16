@@ -43,6 +43,19 @@ class AsyncStorageTests(unittest.IsolatedAsyncioTestCase):
         self.env.stop()
         self.folder.cleanup()
 
+    async def test_liveness_remains_responsive_while_storage_is_busy(self):
+        entered=threading.Event();release=threading.Event();connect=self.app.state.store.connect
+        def busy_connect():
+            entered.set();release.wait(3);return connect()
+        with patch.object(self.app.state.store,'connect',busy_connect):
+            pending=asyncio.create_task(self.client.get('/api/status'))
+            await asyncio.to_thread(entered.wait,1)
+            try:
+                response=await asyncio.wait_for(self.client.get('/api/health'),timeout=.5)
+                self.assertEqual(response.status_code,200)
+            finally:
+                release.set();await pending
+
     async def test_audio_upload_and_voice_retry_run_sql_in_workers(self):
         raw = audio()
         headers = {'Content-Type':'audio/wav','X-Command-Id':'pulse','X-Pulse-Kind':'baseline','X-Normal-Confirmed':'true'}

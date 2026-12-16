@@ -1,4 +1,6 @@
 // The API owns mutations; this database is an offline cache and durable audio outbox.
+export const hosted = typeof document !== 'undefined' && document.documentElement.hasAttribute('data-hosted');
+export const entryView = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('view');
 let dbPromise;
 function database() {
   return dbPromise??=new Promise((resolve,reject)=>{
@@ -16,6 +18,7 @@ async function storeValue(store,method,...args) {
 }
 export const cacheState=state=>storeValue('cache','put',state,'workshop');
 export const cachedState=()=>storeValue('cache','get','workshop');
+export const clearCachedState=()=>storeValue('cache','delete','workshop');
 export const pendingPulses=async()=>(await storeValue('pulses','getAll')).sort((a,b)=>(a.capturedAt||a.queuedAt||'').localeCompare(b.capturedAt||b.queuedAt||''));
 export async function queuePulse(pulse) {
   const existing=await pendingPulses();

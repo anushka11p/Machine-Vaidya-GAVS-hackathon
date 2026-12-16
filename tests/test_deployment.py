@@ -1,4 +1,8 @@
+import io
+import json
 import tempfile
+import zipfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -50,3 +54,80 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(phone.get('/api/workshop').json()['access']['role'],'operator')
         revoked=self.client.post('/api/commands',json={'id':'revoke','kind':'device.revoke','payload':{'id':paired.json()['device']['id']}});self.assertEqual(revoked.status_code,200,revoked.text)
         self.assertEqual(phone.get('/api/workshop').status_code,401);phone.close()
+
+    def test_logout_revokes_copied_session_and_allows_new_login(self):
+        self.assertEqual(self.login().status_code,200)
+        copied=TestClient(self.app,base_url='https://factory.example',client=('203.0.113.9',1234));copied.cookies.update(self.client.cookies)
+        self.assertEqual(self.client.post('/api/logout').status_code,200)
+        self.assertEqual(self.client.get('/api/workshop').status_code,401)
+        self.assertEqual(copied.get('/api/workshop').status_code,401)
+        self.assertEqual(self.client.post('/api/local-login').status_code,403)
+        self.assertEqual(self.login().status_code,200)
+        self.assertEqual(self.client.get('/api/workshop').status_code,200);copied.close()
+
+
+    def test_hosted_workshop_has_no_public_demo_or_public_dashboard(self):
+        response=self.client.get('/')
+        self.assertEqual(response.status_code,200)
+        self.assertIn('data-hosted',response.text)
+        for route in ['/demo/api/workshop','/api/overview']:
+            self.assertEqual(self.client.get(route).status_code,404)
+        self.assertEqual(self.client.get('/api/workshop').status_code,401)
+        self.assertEqual(self.login().status_code,200)
+        result=self.client.post('/api/commands',json={'id':'real','kind':'machine.create','payload':{
+            'name':'Workshop loom','type':'Powerloom','mode':'standard'}})
+        self.assertEqual(result.status_code,200,result.text)
+        state=self.client.get('/api/workshop').json()
+        self.assertEqual([m['name'] for m in state['machines']],['Workshop loom'])
+        self.assertNotIn('presentation',state['settings'])
+
+    def test_production_rejects_example_commands_and_simulated_imports(self):
+        self.assertEqual(self.login().status_code,200)
+        command={'id':'demo','kind':'demo.load','payload':{'state':{}}}
+        self.assertEqual(self.client.post('/api/commands',json=command).status_code,422)
+        for state in [{'settings':{'presentation':'submission-demo'}},
+                      {'machines':[{'id':'example','name':'Example loom','type':'Powerloom','mode':'standard','simulation':True}]}]:
+            raw=io.BytesIO()
+            with zipfile.ZipFile(raw,'w') as archive:
+                archive.writestr('workshop.json',json.dumps({'format':'machine-vaidya-transfer-v1','state':state}))
+            response=self.client.post('/api/workshop/import',content=raw.getvalue())
+            self.assertEqual(response.status_code,422,response.text)
+            self.assertIn('Simulated history',response.text)
+        self.assertEqual(self.client.get('/api/workshop').json()['machines'],[])
+
+    def test_pair_roles_expiry_single_use_and_generation_permissions(self):
+        guest=TestClient(self.app,base_url='https://factory.example',client=('203.0.113.12',1234))
+        operator=TestClient(self.app,base_url='https://factory.example',client=('203.0.113.13',1234))
+        paired_owner=TestClient(self.app,base_url='https://factory.example',client=('203.0.113.14',1234))
+        clients=[guest,operator,paired_owner]
+        def command(client, command_id, kind, payload):
+            return client.post('/api/commands',json={'id':command_id,'kind':kind,'payload':payload})
+        def redeem(client,code):
+            return client.post('/api/pair',json={'code':code,'name':'Fixture phone'})
+        try:
+            self.assertEqual(command(guest,'guest-pair','device.pair',{'role':'operator'}).status_code,401)
+            self.assertEqual(self.login().status_code,200)
+            start=time.time()
+            with patch('backend.domain.time.time',return_value=start), patch('backend.domain.secrets.randbelow',side_effect=[10012,12345,23456]):
+                created=[command(self.client,'issue-'+tag,'device.pair',{'role':role})
+                         for tag,role in [('operator','operator'),('owner','owner'),('expire','operator')]]
+            self.assertEqual([r.status_code for r in created],[200,200,200])
+            op,owner,expired=[r.json()['pairing'] for r in created]
+            self.assertEqual(len({row['code'] for row in (op,owner,expired)}),3)
+            self.assertTrue(op['code'].startswith('0'))
+            self.assertEqual(expired['expiresAt']-start,300)
+            with patch('backend.api.time.time',return_value=start+299):
+                self.assertEqual(redeem(operator,op['code']).status_code,200)
+                self.assertEqual(redeem(guest,op['code']).status_code,401)
+                self.assertEqual(redeem(paired_owner,owner['code']).status_code,200)
+            with patch('backend.api.time.time',return_value=start+300):
+                self.assertEqual(redeem(guest,expired['code']).status_code,401)
+            self.assertEqual(operator.get('/api/workshop').json()['access']['role'],'operator')
+            self.assertEqual(paired_owner.get('/api/workshop').json()['access']['role'],'owner')
+            self.assertEqual(command(operator,'operator-pair','device.pair',{'role':'owner'}).status_code,403)
+            self.assertEqual(operator.get('/api/devices').status_code,403)
+            uid=operator.get('/api/workshop').json()['access']['id']
+            self.assertEqual(command(self.client,'revoke-op','device.revoke',{'id':uid}).status_code,200)
+            self.assertEqual(operator.get('/api/workshop').status_code,401)
+        finally:
+            for client in clients:client.close()
